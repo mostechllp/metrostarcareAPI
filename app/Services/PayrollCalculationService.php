@@ -60,7 +60,41 @@ class PayrollCalculationService
         $paidLeaveDays = 0.0;
 
         foreach ($approvedLeaves as $leave) {
-            $days = (float) ($leave->duration_days ?? 0);
+            // Clip leave date range to the current month so cross-month leaves are never double-counted
+            $leaveStart = Carbon::parse($leave->start_date)->startOfDay();
+            $leaveEnd = Carbon::parse($leave->end_date)->startOfDay();
+            $effStart = $leaveStart->lt($startOfMonth) ? $startOfMonth->copy() : $leaveStart->copy();
+            $effEnd = $leaveEnd->gt($endOfMonth) ? $endOfMonth->copy() : $leaveEnd->copy();
+
+            $days = 0.0;
+            if ($effStart->lte($effEnd)) {
+                if ($effStart->isSameDay($effEnd)) {
+                    if (!$effStart->isSunday()) {
+                        $s1 = $effStart->isSameDay($leaveStart) ? $leave->session1 : null;
+                        $s2 = $effEnd->isSameDay($leaveEnd) ? $leave->session2 : null;
+                        if ((empty($s1) && empty($s2)) || ($s1 === 'morning' && $s2 === 'afternoon')) {
+                            $days = 1.0;
+                        } else {
+                            $days = 0.5;
+                        }
+                    }
+                } else {
+                    $c = $effStart->copy();
+                    while ($c->lte($effEnd)) {
+                        if (!$c->isSunday()) {
+                            if ($c->isSameDay($leaveStart) && $leave->session1 === 'afternoon') {
+                                $days += 0.5;
+                            } elseif ($c->isSameDay($leaveEnd) && $leave->session2 === 'morning') {
+                                $days += 0.5;
+                            } else {
+                                $days += 1.0;
+                            }
+                        }
+                        $c->addDay();
+                    }
+                }
+            }
+
             if (in_array($leave->leave_type_id, $lopTypeIds, true)) {
                 $lopLeaveDays += $days;
             } else {

@@ -79,6 +79,7 @@ class AttendanceCalculationService
 
         $totalWorkedMinutes = 0;
         $totalOutsideMinutes = 0;
+        $scheduledBreakMinutes = 0;
         $punchInCount = 0;
         $punchOutCount = 0;
         $firstPunchIn = null;
@@ -86,6 +87,24 @@ class AttendanceCalculationService
         $missingPunchCount = 0;
         $openInTime = null;
         $lastOutTime = null;
+
+        // Build scheduled break windows for Split Duty shifts (gaps between consecutive segments)
+        $scheduledBreakWindows = [];
+        if (!empty($schedule['is_split_duty']) && is_array($schedule['shift_segments']) && count($schedule['shift_segments']) >= 2) {
+            $segments = array_values($schedule['shift_segments']);
+            usort($segments, fn($a, $b) => strcmp($a['start_time'] ?? '', $b['start_time'] ?? ''));
+            for ($i = 0; $i < count($segments) - 1; $i++) {
+                $segEnd = $segments[$i]['end_time'] ?? null;
+                $nextStart = $segments[$i + 1]['start_time'] ?? null;
+                if ($segEnd && $nextStart) {
+                    $bStart = Carbon::parse($date . ' ' . $segEnd);
+                    $bEnd = Carbon::parse($date . ' ' . $nextStart);
+                    if ($bEnd->gt($bStart)) {
+                        $scheduledBreakWindows[] = [$bStart, $bEnd];
+                    }
+                }
+            }
+        }
 
         foreach ($punches as $punch) {
             $punchTime = Carbon::parse($punch->punched_at);
@@ -101,9 +120,19 @@ class AttendanceCalculationService
                     $missingPunchCount++;
                 }
 
-                // Outside time = gap between previous OUT and this IN
+                // Outside time = gap between previous OUT and this IN (minus any scheduled Split Duty break overlap)
                 if ($lastOutTime !== null && $punchTime->gt($lastOutTime)) {
-                    $totalOutsideMinutes += $lastOutTime->diffInMinutes($punchTime);
+                    $gapMinutes = $lastOutTime->diffInMinutes($punchTime);
+                    $overlapBreak = 0;
+                    foreach ($scheduledBreakWindows as [$bStart, $bEnd]) {
+                        $oStart = $lastOutTime->gt($bStart) ? $lastOutTime : $bStart;
+                        $oEnd = $punchTime->lt($bEnd) ? $punchTime : $bEnd;
+                        if ($oEnd->gt($oStart)) {
+                            $overlapBreak += $oStart->diffInMinutes($oEnd);
+                        }
+                    }
+                    $scheduledBreakMinutes += $overlapBreak;
+                    $totalOutsideMinutes += max(0, $gapMinutes - $overlapBreak);
                 }
 
                 $openInTime = $punchTime->copy();
@@ -176,6 +205,8 @@ class AttendanceCalculationService
             'total_worked_hours' => round($totalWorkedMinutes / 60, 2),
             'total_outside_minutes' => $totalOutsideMinutes,
             'total_outside_hours' => round($totalOutsideMinutes / 60, 2),
+            'scheduled_break_minutes' => $scheduledBreakMinutes,
+            'scheduled_break_hours' => round($scheduledBreakMinutes / 60, 2),
             'required_minutes' => $requiredMinutes,
             'required_hours' => round($requiredMinutes / 60, 2),
             'late_minutes' => $lateMinutes,
