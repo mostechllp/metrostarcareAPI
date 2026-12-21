@@ -39,6 +39,7 @@ class DatabaseSeeder extends Seeder
             FoldersSeeder::class,
             HolidaysSeeder::class,
             LeaveTypesSeeder::class,
+            LeaveCategoriesSeeder::class,
             LeavePoliciesSeeder::class,
             LeaveAccrualsSeeder::class,
             LeaveAllocationsSeeder::class,
