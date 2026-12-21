@@ -69,6 +69,7 @@ use App\Http\Controllers\Api\Admin\EmployeeBankDetailApiController;
 use App\Http\Controllers\Api\Admin\EmployeeSalaryComponentApiController;
 use App\Http\Controllers\Api\Admin\EmployeeOnboardingApiController;
 use App\Http\Controllers\Api\Admin\WorkingHourApiController;
+use App\Http\Controllers\Api\Admin\ShiftApiController;
 use App\Http\Controllers\Api\Admin\AssetTypeApiController;
 use App\Http\Controllers\Api\Admin\AssetApiController;
 use App\Http\Controllers\Api\Admin\PayrollController;
@@ -248,6 +249,16 @@ Route::group(['middleware' => 'auth:api', 'prefix' => 'admin'], function () {
     // Organizations & Companies
     Route::apiResource('organizations', OrganizationApiController::class);
     Route::apiResource('companies', CompanyApiController::class);
+
+    // Shift & Duty Time Management (incl. Split Duty & Rotating Schedules)
+    Route::get('shifts', [ShiftApiController::class, 'index']);
+    Route::post('shifts', [ShiftApiController::class, 'store']);
+    Route::get('shifts/assignments', [ShiftApiController::class, 'assignments']);
+    Route::post('shifts/assign', [ShiftApiController::class, 'assignShift']);
+    Route::delete('shifts/assignments/{assignment}', [ShiftApiController::class, 'deleteAssignment']);
+    Route::get('shifts/{shift}', [ShiftApiController::class, 'show']);
+    Route::put('shifts/{shift}', [ShiftApiController::class, 'update']);
+    Route::delete('shifts/{shift}', [ShiftApiController::class, 'destroy']);
     Route::apiResource('parties', PartyApiController::class);
     Route::apiResource('documents', DocumentApiController::class);
     Route::apiResource('folders', FolderApiController::class);
@@ -1671,6 +1682,7 @@ Route::group(['middleware' => 'auth:api', 'prefix' => 'accounts'], function () {
 // Employee Protected Routes (Now also using auth:api)
 Route::group(['middleware' => 'auth:api', 'prefix' => 'employee'], function () {
     Route::get('dashboard', [EmployeePortalApiController::class, 'dashboard']);
+    Route::get('my-shift', [ShiftApiController::class, 'myShift']);
     Route::get('punch-status', [EmployeePortalApiController::class, 'punchStatus']);
     Route::post('punch-in', [EmployeePortalApiController::class, 'punchIn']);
     Route::post('punch-out', [EmployeePortalApiController::class, 'punchOut']);

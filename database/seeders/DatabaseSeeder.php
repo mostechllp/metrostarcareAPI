@@ -61,6 +61,7 @@ class DatabaseSeeder extends Seeder
             TasksSeeder::class,
             WarningsSeeder::class,
             WorkingHoursSeeder::class,
+            ShiftSeeder::class,
             ]);
         } finally {
             Schema::enableForeignKeyConstraints();
