@@ -72,6 +72,7 @@ use App\Http\Controllers\Api\Admin\WorkingHourApiController;
 use App\Http\Controllers\Api\Admin\ShiftApiController;
 use App\Http\Controllers\Api\Admin\MultiplePunchApiController;
 use App\Http\Controllers\Api\Admin\PayrollIntegrationApiController;
+use App\Http\Controllers\Api\Admin\HrAnalyticsReportApiController;
 use App\Http\Controllers\Api\Admin\AssetTypeApiController;
 use App\Http\Controllers\Api\Admin\AssetApiController;
 use App\Http\Controllers\Api\Admin\PayrollController;
@@ -270,6 +271,11 @@ Route::group(['middleware' => 'auth:api', 'prefix' => 'admin'], function () {
 
     // Payroll Attendance / LOP / Overtime Integration Preview
     Route::get('payroll-integration/preview', [PayrollIntegrationApiController::class, 'preview']);
+
+    // HR Analytics Reports (Shift-wise, LOP & OT, Missing Punches + CSV export)
+    Route::get('hr-reports/shift-wise', [HrAnalyticsReportApiController::class, 'shiftWiseAttendance']);
+    Route::get('hr-reports/lop-overtime', [HrAnalyticsReportApiController::class, 'lopAndOvertime']);
+    Route::get('hr-reports/missing-punches', [HrAnalyticsReportApiController::class, 'missingPunches']);
     Route::apiResource('parties', PartyApiController::class);
     Route::apiResource('documents', DocumentApiController::class);
     Route::apiResource('folders', FolderApiController::class);
