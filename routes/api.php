@@ -71,6 +71,7 @@ use App\Http\Controllers\Api\Admin\EmployeeOnboardingApiController;
 use App\Http\Controllers\Api\Admin\WorkingHourApiController;
 use App\Http\Controllers\Api\Admin\ShiftApiController;
 use App\Http\Controllers\Api\Admin\MultiplePunchApiController;
+use App\Http\Controllers\Api\Admin\PayrollIntegrationApiController;
 use App\Http\Controllers\Api\Admin\AssetTypeApiController;
 use App\Http\Controllers\Api\Admin\AssetApiController;
 use App\Http\Controllers\Api\Admin\PayrollController;
@@ -266,6 +267,9 @@ Route::group(['middleware' => 'auth:api', 'prefix' => 'admin'], function () {
     Route::post('multi-punch', [MultiplePunchApiController::class, 'store']);
     Route::put('multi-punch/{punch}', [MultiplePunchApiController::class, 'update']);
     Route::delete('multi-punch/{punch}', [MultiplePunchApiController::class, 'destroy']);
+
+    // Payroll Attendance / LOP / Overtime Integration Preview
+    Route::get('payroll-integration/preview', [PayrollIntegrationApiController::class, 'preview']);
     Route::apiResource('parties', PartyApiController::class);
     Route::apiResource('documents', DocumentApiController::class);
     Route::apiResource('folders', FolderApiController::class);
