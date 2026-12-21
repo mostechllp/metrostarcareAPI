@@ -95,6 +95,8 @@ class UpdateEmployeeRequest extends FormRequest
             'first_name' => 'required|string|max:255',
             'last_name' => 'nullable|string|max:255',
             'organization_id' => 'nullable|exists:organizations,id',
+            'employee_category' => 'nullable|in:doctor,non_doctor',
+            'default_daily_hours' => 'nullable|numeric|min:1|max:24',
             'designation_id' => 'required|exists:designations,id',
             'department_id' => 'required|exists:departments,id',
             'company_id' => 'nullable|exists:companies,id',

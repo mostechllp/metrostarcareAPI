@@ -22,12 +22,17 @@ class EmployeeApiController extends ApiController
     public function index(Request $request): JsonResponse
     {
         $status = $request->get('status', 'active');
+        $category = $request->get('category');
         $perPage = 100;
 
         $query = Employee::with(['user.company', 'user.department', 'user.designation', 'salaryComponents', 'bankDetails'])
             ->whereHas('user', function ($q) {
                 $q->whereNotIn('type', ['admin']);
             });
+
+        if (in_array($category, ['doctor', 'non_doctor'], true)) {
+            $query = $query->byCategory($category);
+        }
 
         if ($status === 'inactive') {
             $query = $query->onlyInactive();
@@ -50,12 +55,18 @@ class EmployeeApiController extends ApiController
     public function getActiveEmployees(Request $request): JsonResponse
     {
 
+        $category = $request->get('category');
+
         $query = Employee::with(['user.company', 'user.department', 'user.designation', 'salaryComponents', 'bankDetails'])
             ->whereHas('user', function ($q) {
                 $q->whereNotIn('type', ['admin']);
             })->whereHas('user', function ($q) {
                 $q->where('status', 'active');
             });
+
+        if (in_array($category, ['doctor', 'non_doctor'], true)) {
+            $query = $query->byCategory($category);
+        }
 
         $employees = $query->get();
 
@@ -93,6 +104,12 @@ class EmployeeApiController extends ApiController
 
         // 2. Create Employee linked to User
         $data['user_id'] = $user->id;
+
+        // Default employee category & daily working hours (Doctor: 8h, Non-Doctor: 9h)
+        $data['employee_category'] = $data['employee_category'] ?? 'non_doctor';
+        if (!isset($data['default_daily_hours']) || $data['default_daily_hours'] === '' || $data['default_daily_hours'] === null) {
+            $data['default_daily_hours'] = $data['employee_category'] === 'doctor' ? 8.00 : 9.00;
+        }
 
         // Remove fields that are now on User table
         unset($data['organization_id'], $data['company_id'], $data['department_id'], $data['designation_id'], $data['status'], $data['type']);
@@ -170,6 +187,15 @@ class EmployeeApiController extends ApiController
                 if ($role) {
                     $employee->user->update(['role_id' => $role->id]);
                 }
+            }
+        }
+
+        // Sync default daily working hours if category changes without explicit hours
+        if (array_key_exists('employee_category', $data)) {
+            $newCategory = $data['employee_category'] ?: 'non_doctor';
+            $data['employee_category'] = $newCategory;
+            if (!array_key_exists('default_daily_hours', $data) || $data['default_daily_hours'] === '' || $data['default_daily_hours'] === null) {
+                $data['default_daily_hours'] = $newCategory === 'doctor' ? 8.00 : 9.00;
             }
         }
 

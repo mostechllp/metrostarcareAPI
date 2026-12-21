@@ -96,6 +96,8 @@ class StoreEmployeeRequest extends FormRequest
             'last_name' => 'nullable|string|max:255',
             'organization_id' => 'required|exists:organizations,id',
             'employee_id' => 'required|unique:employees,employee_id',
+            'employee_category' => 'nullable|in:doctor,non_doctor',
+            'default_daily_hours' => 'nullable|numeric|min:1|max:24',
             'designation_id' => 'required|exists:designations,id',
             'department_id' => 'required|exists:departments,id',
             'company_id' => 'nullable|exists:companies,id',

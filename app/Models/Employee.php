@@ -41,6 +41,8 @@ class Employee extends Model
         'first_name',
         'last_name',
         'employee_id',
+        'employee_category',
+        'default_daily_hours',
         'dob',
         'joining_date',
         'probation_start_date',
@@ -116,7 +118,28 @@ class Employee extends Model
         'is_skilled' => 'boolean',
         'additional_documents' => 'array',
         'hourly_rate' => 'decimal:2',
+        'default_daily_hours' => 'decimal:2',
     ];
+
+    /**
+     * Scope employees by category ('doctor' or 'non_doctor').
+     */
+    public function scopeByCategory($query, string $category)
+    {
+        return $query->where('employee_category', $category);
+    }
+
+    /**
+     * Get the employee's required daily working hours (Doctor: 8h, Non-Doctor: 9h by default).
+     */
+    public function getRequiredDailyHours(): float
+    {
+        if (!is_null($this->default_daily_hours) && (float) $this->default_daily_hours > 0) {
+            return (float) $this->default_daily_hours;
+        }
+
+        return $this->employee_category === 'doctor' ? 8.0 : 9.0;
+    }
 
     public function user()
     {

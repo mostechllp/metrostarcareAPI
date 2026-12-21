@@ -150,6 +150,8 @@ class EmployeeOnboardingApiController extends ApiController
             'dob' => 'nullable|date',
             'gender' => 'nullable|string|max:255',
             'marital_status' => 'nullable|string|max:255',
+            'employee_category' => 'nullable|in:doctor,non_doctor',
+            'default_daily_hours' => 'nullable|numeric|min:1|max:24',
         ]);
 
         DB::transaction(function () use ($request, &$employee) {
@@ -167,7 +169,17 @@ class EmployeeOnboardingApiController extends ApiController
                 'dob',
                 'gender',
                 'marital_status',
+                'employee_category',
+                'default_daily_hours',
             ]);
+
+            if ($request->has('employee_category')) {
+                $cat = $request->employee_category ?: 'non_doctor';
+                $employeeData['employee_category'] = $cat;
+                if (!$request->filled('default_daily_hours')) {
+                    $employeeData['default_daily_hours'] = $cat === 'doctor' ? 8.00 : 9.00;
+                }
+            }
 
             if ($request->has('special_days')) {
                 $employeeData['special_days'] = $request->special_days;
