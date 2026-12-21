@@ -41,6 +41,7 @@ class DatabaseSeeder extends Seeder
             LeaveTypesSeeder::class,
             LeaveCategoriesSeeder::class,
             LeavePoliciesSeeder::class,
+            LeavePriorNoticePolicySeeder::class,
             LeaveAccrualsSeeder::class,
             LeaveAllocationsSeeder::class,
             LeaveRequestsSeeder::class,

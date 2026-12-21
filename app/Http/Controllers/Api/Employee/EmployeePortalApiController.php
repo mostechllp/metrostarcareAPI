@@ -1279,6 +1279,133 @@ class EmployeePortalApiController extends ApiController
         return $this->success($leave);
     }
 
+    /**
+     * Resolve effective prior-notice rules for a leave type (DB policy with requirement defaults).
+     */
+    private function resolvePriorNoticeRules(LeaveType $leaveType, Employee $employee, string $targetDate = null, ?string $tz = null): array
+    {
+        $tz = $tz ?: config('app.timezone', 'Asia/Kolkata');
+        $today = Carbon::now($tz)->startOfDay();
+        $policy = \App\Models\LeavePolicy::where('leave_type_id', $leaveType->id)->first();
+        $nameLower = strtolower($leaveType->name ?? '');
+
+        $minMonths = $policy?->min_notice_months;
+        $minDays = $policy?->min_notice_days;
+        $cutoffHours = $policy?->cutoff_hours_before_shift;
+
+        // Safe defaults matching HR Software Requirements when policy columns are unset
+        if ($minMonths === null && str_contains($nameLower, 'annual')) {
+            $minMonths = 3;
+        }
+        if ($minDays === null && (str_contains($nameLower, 'paid holiday') || preg_match('/\bph\b/i', $nameLower))) {
+            $minDays = 7;
+        }
+        if ($cutoffHours === null && str_contains($nameLower, 'emergency')) {
+            $cutoffHours = 1;
+        }
+
+        $minDate = $today->copy();
+        if (!empty($minMonths) && (int) $minMonths > 0) {
+            $candidate = $today->copy()->addMonthsNoOverflow((int) $minMonths);
+            if ($candidate->gt($minDate)) {
+                $minDate = $candidate;
+            }
+        }
+        if (!empty($minDays) && (int) $minDays > 0) {
+            $candidate = $today->copy()->addDays((int) $minDays);
+            if ($candidate->gt($minDate)) {
+                $minDate = $candidate;
+            }
+        }
+
+        $shiftStartTime = null;
+        $cutoffTime = null;
+        if (!empty($cutoffHours) && (int) $cutoffHours > 0) {
+            $dateForShift = $targetDate ?: $today->toDateString();
+            $assignedShift = \App\Models\EmployeeShift::with('shift')
+                ->where('employee_id', $employee->id)
+                ->activeOn($dateForShift)
+                ->orderByDesc('effective_from')
+                ->first();
+
+            if ($assignedShift?->shift?->start_time) {
+                $shiftStartTime = $assignedShift->shift->start_time;
+            } else {
+                $dayName = Carbon::parse($dateForShift, $tz)->format('l');
+                $wh = WorkingHour::where('day', $dayName)->where('is_enabled', true)->first();
+                $shiftStartTime = $wh?->start_time ?: '09:00:00';
+            }
+
+            $shiftStartCarbon = Carbon::parse($dateForShift . ' ' . $shiftStartTime, $tz);
+            $cutoffCarbon = $shiftStartCarbon->copy()->subHours((int) $cutoffHours);
+            $cutoffTime = $cutoffCarbon->format('h:i A');
+            $shiftStartTime = $shiftStartCarbon->format('h:i A');
+        }
+
+        return [
+            'min_notice_months' => $minMonths !== null ? (int) $minMonths : null,
+            'min_notice_days' => $minDays !== null ? (int) $minDays : null,
+            'cutoff_hours_before_shift' => $cutoffHours !== null ? (int) $cutoffHours : null,
+            'min_selectable_date' => $minDate->toDateString(),
+            'shift_start_time' => $shiftStartTime,
+            'cutoff_time' => $cutoffTime,
+        ];
+    }
+
+    /**
+     * Validate a leave submission against prior-notice and shift-cutoff rules.
+     * Returns an error message string if invalid, or null if valid.
+     */
+    private function validatePriorNotice(Employee $employee, ?LeaveType $leaveType, string $startDateStr, ?string $tz = null): ?string
+    {
+        if (!$leaveType) {
+            return null;
+        }
+
+        $tz = $tz ?: config('app.timezone', 'Asia/Kolkata');
+        $now = Carbon::now($tz);
+        $today = $now->copy()->startOfDay();
+        $startDate = Carbon::parse($startDateStr, $tz)->startOfDay();
+
+        $rules = $this->resolvePriorNoticeRules($leaveType, $employee, $startDate->toDateString(), $tz);
+
+        // 1. Annual Leave (or any type with min_notice_months)
+        if (!empty($rules['min_notice_months']) && $rules['min_notice_months'] > 0) {
+            $earliest = $today->copy()->addMonthsNoOverflow($rules['min_notice_months']);
+            if ($startDate->lt($earliest)) {
+                return "{$leaveType->name} must be requested at least {$rules['min_notice_months']} months in advance. Earliest selectable date: {$earliest->format('d M Y')}.";
+            }
+        }
+
+        // 2. Paid Holiday / PH Availing (or any type with min_notice_days)
+        if (!empty($rules['min_notice_days']) && $rules['min_notice_days'] > 0) {
+            $earliest = $today->copy()->addDays($rules['min_notice_days']);
+            if ($startDate->lt($earliest)) {
+                return "{$leaveType->name} must be requested at least {$rules['min_notice_days']} days in advance. Earliest selectable date: {$earliest->format('d M Y')}.";
+            }
+        }
+
+        // 3. Emergency Leave (cutoff hours before scheduled shift start time)
+        if (!empty($rules['cutoff_hours_before_shift']) && $rules['cutoff_hours_before_shift'] > 0) {
+            if ($startDate->lt($today)) {
+                return "{$leaveType->name} cannot be applied for past dates.";
+            }
+
+            if ($startDate->isSameDay($today) && $rules['shift_start_time']) {
+                $cutoffDateTime = Carbon::parse($startDate->toDateString() . ' ' . $rules['shift_start_time'], $tz)
+                    ->subHours($rules['cutoff_hours_before_shift']);
+
+                if ($now->gte($cutoffDateTime)) {
+                    $hrs = $rules['cutoff_hours_before_shift'];
+                    $label = $hrs === 1 ? '1 hour' : "{$hrs} hours";
+                    return "{$leaveType->name} must be submitted before {$cutoffDateTime->format('h:i A')} (at least {$label} before your {$rules['shift_start_time']} shift starts).";
+                }
+            }
+        }
+
+        return null;
+    }
+
     public function leaveTypesAndBalance(): JsonResponse
     {
         $user = auth('api')->user();
@@ -1314,6 +1441,8 @@ class EmployeePortalApiController extends ApiController
             $totalTaken += $taken;
             $totalBalance += $balance;
 
+            $tz = request()->header('X-Timezone') ?? config('app.timezone', 'Asia/Kolkata');
+
             return [
                 'id' => $leaveType->id,
                 'name' => $leaveType->name,
@@ -1322,6 +1451,7 @@ class EmployeePortalApiController extends ApiController
                 'taken' => $taken,
                 'pending' => $pending,
                 'balance' => $balance,
+                'prior_notice' => $this->resolvePriorNoticeRules($leaveType, $employee, null, $tz),
             ];
         });
 
@@ -1390,6 +1520,15 @@ class EmployeePortalApiController extends ApiController
         }
 
         $leaveType = LeaveType::find($request->leave_type_id);
+
+        // Enforce prior-notice & shift-cutoff restrictions for regular employees
+        if (!$isHrOrAdmin && $leaveType) {
+            $tz = $request->header('X-Timezone') ?? $request->input('timezone') ?? config('app.timezone', 'Asia/Kolkata');
+            $priorNoticeError = $this->validatePriorNotice($employee, $leaveType, $request->start_date, $tz);
+            if ($priorNoticeError) {
+                return $this->error($priorNoticeError, 422);
+            }
+        }
 
         // Check for sick leave document (employees only)
         if (!$isHrOrAdmin && $leaveType && str_contains(strtolower($leaveType->name), 'sick') && !$request->hasFile('document')) {
@@ -1684,6 +1823,14 @@ class EmployeePortalApiController extends ApiController
         }
 
         $leaveType = LeaveType::find($request->leave_type_id);
+
+        if (!$isHrOrAdmin && $leaveType) {
+            $tz = $request->header('X-Timezone') ?? $request->input('timezone') ?? config('app.timezone', 'Asia/Kolkata');
+            $priorNoticeError = $this->validatePriorNotice($employee, $leaveType, $request->start_date, $tz);
+            if ($priorNoticeError) {
+                return $this->error($priorNoticeError, 422);
+            }
+        }
 
         if (!$isHrOrAdmin && $leaveType && str_contains(strtolower($leaveType->name), 'sick') && !$request->hasFile('document') && !$leave->document) {
             return $this->error('Medical certificate is required for sick leave', 422);

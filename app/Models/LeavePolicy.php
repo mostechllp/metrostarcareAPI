@@ -21,6 +21,9 @@ class LeavePolicy extends Model
         'enable_carry_forward',
         'unlimited_carry_forward',
         'maximum_carry_forward',
+        'min_notice_months',
+        'min_notice_days',
+        'cutoff_hours_before_shift',
         'status',
     ];
 
@@ -28,6 +31,9 @@ class LeavePolicy extends Model
         'annual_allocation' => 'decimal:2',
         'accrual_days' => 'decimal:2',
         'maximum_carry_forward' => 'decimal:2',
+        'min_notice_months' => 'integer',
+        'min_notice_days' => 'integer',
+        'cutoff_hours_before_shift' => 'integer',
 
         'enable_accrual' => 'boolean',
         'apply_during_probation' => 'boolean',

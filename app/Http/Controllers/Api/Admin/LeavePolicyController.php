@@ -102,6 +102,27 @@ class LeavePolicyController extends Controller
                 'min:0',
             ],
 
+            'min_notice_months' => [
+                'nullable',
+                'integer',
+                'min:0',
+                'max:12',
+            ],
+
+            'min_notice_days' => [
+                'nullable',
+                'integer',
+                'min:0',
+                'max:365',
+            ],
+
+            'cutoff_hours_before_shift' => [
+                'nullable',
+                'integer',
+                'min:0',
+                'max:24',
+            ],
+
             'status' => [
                 'nullable',
                 'boolean',
@@ -239,6 +260,27 @@ class LeavePolicyController extends Controller
                 'nullable',
                 'numeric',
                 'min:0',
+            ],
+
+            'min_notice_months' => [
+                'nullable',
+                'integer',
+                'min:0',
+                'max:12',
+            ],
+
+            'min_notice_days' => [
+                'nullable',
+                'integer',
+                'min:0',
+                'max:365',
+            ],
+
+            'cutoff_hours_before_shift' => [
+                'nullable',
+                'integer',
+                'min:0',
+                'max:24',
             ],
 
             'status' => [
