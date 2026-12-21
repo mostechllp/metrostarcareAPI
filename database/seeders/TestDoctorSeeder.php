@@ -55,7 +55,6 @@ class TestDoctorSeeder extends Seeder
                 'company_email' => $email,
                 'personal_email' => $email,
                 'joining_date' => Carbon::today()->subMonths(6)->toDateString(),
-                'status' => 'active',
                 'gender' => 'male',
                 'currency' => 'INR',
                 'payment_cycle' => 'Monthly',

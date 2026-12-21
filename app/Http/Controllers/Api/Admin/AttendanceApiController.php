@@ -206,8 +206,14 @@ class AttendanceApiController extends ApiController
                 : '--';
             // Output → "08 Jun 2026, 12:32 PM"
 
-            // Format working_hours → "8 hrs 30 mins"
-            $minutes = $log->working_hours ?? 0;
+            // Format working_hours → "8 hrs 30 mins" (handles int minutes or legacy HH:MM string)
+            $rawWorkingHours = $log->working_hours ?? 0;
+            if (is_string($rawWorkingHours) && str_contains($rawWorkingHours, ':')) {
+                [$whH, $whM] = array_pad(explode(':', $rawWorkingHours), 2, 0);
+                $minutes = ((int) $whH * 60) + (int) $whM;
+            } else {
+                $minutes = (int) $rawWorkingHours;
+            }
             $hours = intdiv($minutes, 60);
             $mins = $minutes % 60;
 

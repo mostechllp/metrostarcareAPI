@@ -70,6 +70,7 @@ use App\Http\Controllers\Api\Admin\EmployeeSalaryComponentApiController;
 use App\Http\Controllers\Api\Admin\EmployeeOnboardingApiController;
 use App\Http\Controllers\Api\Admin\WorkingHourApiController;
 use App\Http\Controllers\Api\Admin\ShiftApiController;
+use App\Http\Controllers\Api\Admin\MultiplePunchApiController;
 use App\Http\Controllers\Api\Admin\AssetTypeApiController;
 use App\Http\Controllers\Api\Admin\AssetApiController;
 use App\Http\Controllers\Api\Admin\PayrollController;
@@ -259,6 +260,12 @@ Route::group(['middleware' => 'auth:api', 'prefix' => 'admin'], function () {
     Route::get('shifts/{shift}', [ShiftApiController::class, 'show']);
     Route::put('shifts/{shift}', [ShiftApiController::class, 'update']);
     Route::delete('shifts/{shift}', [ShiftApiController::class, 'destroy']);
+
+    // Multiple Punch-In / Punch-Out (HR review & corrections)
+    Route::get('multi-punch/summary', [MultiplePunchApiController::class, 'adminSummary']);
+    Route::post('multi-punch', [MultiplePunchApiController::class, 'store']);
+    Route::put('multi-punch/{punch}', [MultiplePunchApiController::class, 'update']);
+    Route::delete('multi-punch/{punch}', [MultiplePunchApiController::class, 'destroy']);
     Route::apiResource('parties', PartyApiController::class);
     Route::apiResource('documents', DocumentApiController::class);
     Route::apiResource('folders', FolderApiController::class);
@@ -1683,6 +1690,8 @@ Route::group(['middleware' => 'auth:api', 'prefix' => 'accounts'], function () {
 Route::group(['middleware' => 'auth:api', 'prefix' => 'employee'], function () {
     Route::get('dashboard', [EmployeePortalApiController::class, 'dashboard']);
     Route::get('my-shift', [ShiftApiController::class, 'myShift']);
+    Route::post('multi-punch', [MultiplePunchApiController::class, 'employeePunch']);
+    Route::get('multi-punch/summary', [MultiplePunchApiController::class, 'employeeSummary']);
     Route::get('punch-status', [EmployeePortalApiController::class, 'punchStatus']);
     Route::post('punch-in', [EmployeePortalApiController::class, 'punchIn']);
     Route::post('punch-out', [EmployeePortalApiController::class, 'punchOut']);
