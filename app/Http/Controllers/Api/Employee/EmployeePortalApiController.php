@@ -721,16 +721,25 @@ class EmployeePortalApiController extends ApiController
         $approvalStatus = null;
         $showTimer = false;
         $canPunchIn = false;
+        $isReentry = false;
 
         if ($attendance) {
-            $canPunchIn = false;
-            if ($lateRequest) {
-                $approvalStatus = $lateRequest->status; // 'pending', 'approved', 'rejected'
-                $showTimer = ($lateRequest->status === 'approved');
+            if (!is_null($attendance->punch_out)) {
+                // Re-entry allowed after punching out (Multiple Punch-In / Punch-Out via main button)
+                $canPunchIn = !$hasLeaveToday;
+                $isReentry = true;
+                $showTimer = false;
+                $approvalStatus = $lateRequest?->status;
             } else {
-                // Punched in on time (no late approval needed)
-                $approvalStatus = null;
-                $showTimer = true;
+                $canPunchIn = false;
+                if ($lateRequest) {
+                    $approvalStatus = $lateRequest->status; // 'pending', 'approved', 'rejected'
+                    $showTimer = ($lateRequest->status === 'approved');
+                } else {
+                    // Punched in on time (no late approval needed)
+                    $approvalStatus = null;
+                    $showTimer = true;
+                }
             }
         } else {
             // Not yet punched in: if blocked by leave for this session, cannot punch in
@@ -742,14 +751,15 @@ class EmployeePortalApiController extends ApiController
         $storedTz = ($attendance && !empty($attendance->timezone)) ? $attendance->timezone : $tz;
 
         return $this->success([
-            'is_punched_in'    => (bool)$attendance,
-            'is_punched_out'   => $attendance && !is_null($attendance->punch_out),
+            'is_punched_in'    => (bool) ($attendance && is_null($attendance->punch_out)),
+            'is_punched_out'   => (bool) ($attendance && !is_null($attendance->punch_out)),
+            'is_reentry'       => $isReentry,
             'punch_in_time'    => ($attendance && $attendance->punch_in) ? $this->formatStoredTime($attendance->punch_in, $storedTz, $tz, 'h:i A') : null,
             'raw_punch_in'     => ($attendance && $attendance->punch_in) ? $this->formatStoredTime($attendance->punch_in, $storedTz, $tz, 'Y-m-d H:i:s') : null,
             'current_time'     => $now->format('h:i A'),
             'cutoff_time'      => '10:00 AM',
-            'is_late'          => ($hasLeaveToday || $leaveState['exempt_from_late']) ? false : $isPastCutoff,
-            'exempt_from_late' => (bool) $leaveState['exempt_from_late'],
+            'is_late'          => ($hasLeaveToday || $leaveState['exempt_from_late'] || $isReentry) ? false : $isPastCutoff,
+            'exempt_from_late' => (bool) ($leaveState['exempt_from_late'] || $isReentry),
             'leave_session'    => $leaveState['leave_session'],
             'has_leave_today'  => $hasLeaveToday,
             'can_punch_in'     => $canPunchIn,
@@ -762,6 +772,57 @@ class EmployeePortalApiController extends ApiController
                 'request_time' => $lateRequest->request_time,
             ] : null,
         ]);
+    }
+
+    /**
+     * Mirror a main Punch In / Punch Out event into `attendance_punches` (single source of truth)
+     * and sync accurate multi-session worked minutes back to `attendance_logs`.
+     */
+    private function recordUnifiedPunch(
+        User $user,
+        Employee $employee,
+        AttendanceLog $log,
+        string $punchType,
+        Carbon $punchedAt,
+        ?float $lat = null,
+        ?float $lng = null,
+        ?string $address = null,
+        ?string $tz = null,
+        ?string $notes = null
+    ): void {
+        try {
+            \App\Models\AttendancePunch::create([
+                'attendance_log_id' => $log->id,
+                'user_id' => $user->id,
+                'employee_id' => $employee->id,
+                'log_date' => Carbon::parse($log->log_date)->toDateString(),
+                'punch_type' => $punchType,
+                'punched_at' => $punchedAt->format('Y-m-d H:i:s'),
+                'latitude' => $lat,
+                'longitude' => $lng,
+                'address' => $address,
+                'source' => 'web',
+                'timezone' => $tz,
+                'notes' => $notes,
+                'created_by' => $user->id,
+            ]);
+
+            if ($punchType === 'out') {
+                $calc = app(\App\Services\AttendanceCalculationService::class);
+                $summary = $calc->calculateDailySummary(
+                    $employee,
+                    Carbon::parse($log->log_date)->toDateString()
+                );
+                if ($summary['total_punches'] > 0) {
+                    $log->update([
+                        'working_hours' => (int) $summary['total_worked_minutes'],
+                        'is_overtime' => $summary['overtime_minutes'] > 0 ? 1 : $log->is_overtime,
+                    ]);
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Unified punch sync skipped: ' . $e->getMessage());
+        }
     }
 
     /**
@@ -802,12 +863,50 @@ class EmployeePortalApiController extends ApiController
         }
         $today = $now->toDateString();
 
-        $alreadyPunched = AttendanceLog::where('userid', $user->id)
+        $existingTodayLog = AttendanceLog::where('userid', $user->id)
             ->whereDate('log_date', $today)
-            ->exists();
+            ->first();
 
-        if ($alreadyPunched) {
-            return $this->error('Already punched in today.', 400);
+        if ($existingTodayLog) {
+            if (is_null($existingTodayLog->punch_out)) {
+                return $this->error('Already punched in today. Please punch out first.', 400);
+            }
+
+            // Re-entry: reopen today's attendance session & record new IN punch in attendance_punches
+            $existingTodayLog->update([
+                'punch_out' => null,
+                'log_status' => 'IN',
+                'timezone' => $tz,
+            ]);
+
+            $this->recordUnifiedPunch(
+                $user,
+                $employee,
+                $existingTodayLog,
+                'in',
+                $now,
+                $request->punch_in_latitude !== null ? (float) $request->punch_in_latitude : null,
+                $request->punch_in_longitude !== null ? (float) $request->punch_in_longitude : null,
+                $request->punch_in_address,
+                $tz,
+                'Re-entry punch-in'
+            );
+
+            return response()->json([
+                'status'  => 'success',
+                'message' => 'Punched in again at ' . $now->format('h:i A') . '.',
+                'data'    => [
+                    'attendance'      => $existingTodayLog->fresh(),
+                    'is_late'         => false,
+                    'is_reentry'      => true,
+                    'has_leave_today' => false,
+                    'cutoff_time'     => '10:00 AM',
+                    'punch_in_time'   => $now->format('h:i A'),
+                    'raw_punch_in'    => $now->toDateTimeString(),
+                    'approval_status' => null,
+                    'show_timer'      => true,
+                ]
+            ], 201);
         }
 
         // Evaluate session-aware leave status for today
@@ -863,6 +962,20 @@ class EmployeePortalApiController extends ApiController
                 'timezone'            => $tz
             ]);
 
+            // Mirror into unified attendance_punches table
+            $this->recordUnifiedPunch(
+                $user,
+                $employee,
+                $log,
+                'in',
+                $now,
+                $request->punch_in_latitude !== null ? (float) $request->punch_in_latitude : null,
+                $request->punch_in_longitude !== null ? (float) $request->punch_in_longitude : null,
+                $request->punch_in_address,
+                $tz,
+                'Late punch-in (HR approval requested)'
+            );
+
             // 3. Notify HR / Admins
             try {
                 $hrUsers = User::where(function ($q) {
@@ -909,6 +1022,20 @@ class EmployeePortalApiController extends ApiController
             'timezone'            => $tz
         ]);
 
+        // Mirror into unified attendance_punches table
+        $this->recordUnifiedPunch(
+            $user,
+            $employee,
+            $log,
+            'in',
+            $now,
+            $request->punch_in_latitude !== null ? (float) $request->punch_in_latitude : null,
+            $request->punch_in_longitude !== null ? (float) $request->punch_in_longitude : null,
+            $request->punch_in_address,
+            $tz,
+            'Main punch-in'
+        );
+
         return response()->json([
             'status'  => 'success',
             'message' => 'Punched in successfully.',
@@ -934,7 +1061,7 @@ class EmployeePortalApiController extends ApiController
             'punch_out_latitude' => 'nullable|numeric',
             'punch_out_longitude' => 'nullable|numeric',
             'punch_out_address' => 'nullable|string',
-            'tasks_completed' => 'required|string',
+            'tasks_completed' => 'nullable|string',
             'pending_tasks' => 'nullable|string',
             'plan_tomorrow' => 'nullable|string',
             'remarks' => 'nullable|string',
@@ -1000,19 +1127,26 @@ class EmployeePortalApiController extends ApiController
             );
         }
 
-        // Save task report
-        TaskReport::updateOrCreate(
-            [
-                'employee_id' => $user->id,
-                'date' => $attendanceDate,
-            ],
-            [
-                'tasks_completed' => $request->tasks_completed,
-                'pending_tasks' => $request->pending_tasks,
-                'plan_tomorrow' => $request->plan_tomorrow,
-                'remarks' => $request->remarks,
-            ]
-        );
+        // Save task report only if employee provided any task notes (Option A: optional on intermediate punch-outs)
+        $hasTaskContent = !empty(trim((string) $request->tasks_completed))
+            || !empty(trim((string) $request->pending_tasks))
+            || !empty(trim((string) $request->plan_tomorrow))
+            || !empty(trim((string) $request->remarks));
+
+        if ($hasTaskContent) {
+            TaskReport::updateOrCreate(
+                [
+                    'employee_id' => $user->id,
+                    'date' => $attendanceDate,
+                ],
+                [
+                    'tasks_completed' => $request->tasks_completed,
+                    'pending_tasks' => $request->pending_tasks,
+                    'plan_tomorrow' => $request->plan_tomorrow,
+                    'remarks' => $request->remarks,
+                ]
+            );
+        }
 
         // Update attendance log
         $log->update([
@@ -1024,6 +1158,20 @@ class EmployeePortalApiController extends ApiController
             'log_status' => 'OUT',
             'is_overtime' => $request->is_overtime ? 1 : 0
         ]);
+
+        // Mirror into unified attendance_punches table & sync multi-session worked minutes
+        $this->recordUnifiedPunch(
+            $user,
+            $employee,
+            $log,
+            'out',
+            $punchOutTime,
+            $request->punch_out_latitude !== null ? (float) $request->punch_out_latitude : null,
+            $request->punch_out_longitude !== null ? (float) $request->punch_out_longitude : null,
+            $request->punch_out_address,
+            $log_timezone,
+            'Main punch-out'
+        );
 
         $message = $attendanceDate === now()->toDateString()
             ? 'Punched out successfully and task report submitted.'
