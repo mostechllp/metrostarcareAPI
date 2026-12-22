@@ -750,11 +750,28 @@ class EmployeePortalApiController extends ApiController
 
         $storedTz = ($attendance && !empty($attendance->timezone)) ? $attendance->timezone : $tz;
 
+        // Check if any previous day has an unclosed punch-out so the UI can prompt immediately
+        $pendingPunchOutLog = AttendanceLog::where('userid', $user->id)
+            ->whereDate('log_date', '<', $today)
+            ->whereNull('punch_out')
+            ->orderBy('log_date', 'asc')
+            ->first();
+        $hasPendingPunchOut = (bool) $pendingPunchOutLog;
+        $pendingPunchOutDate = $pendingPunchOutLog
+            ? Carbon::parse($pendingPunchOutLog->log_date)->toDateString()
+            : null;
+
+        if ($hasPendingPunchOut) {
+            $canPunchIn = false;
+        }
+
         return $this->success([
-            'is_punched_in'    => (bool) ($attendance && is_null($attendance->punch_out)),
-            'is_punched_out'   => (bool) ($attendance && !is_null($attendance->punch_out)),
-            'is_reentry'       => $isReentry,
-            'punch_in_time'    => ($attendance && $attendance->punch_in) ? $this->formatStoredTime($attendance->punch_in, $storedTz, $tz, 'h:i A') : null,
+            'is_punched_in'          => (bool) ($attendance && is_null($attendance->punch_out)),
+            'is_punched_out'         => (bool) ($attendance && !is_null($attendance->punch_out)),
+            'is_reentry'             => $isReentry,
+            'has_pending_punch_out'  => $hasPendingPunchOut,
+            'pending_punch_out_date' => $pendingPunchOutDate,
+            'punch_in_time'          => ($attendance && $attendance->punch_in) ? $this->formatStoredTime($attendance->punch_in, $storedTz, $tz, 'h:i A') : null,
             'raw_punch_in'     => ($attendance && $attendance->punch_in) ? $this->formatStoredTime($attendance->punch_in, $storedTz, $tz, 'Y-m-d H:i:s') : null,
             'current_time'     => $now->format('h:i A'),
             'cutoff_time'      => '10:00 AM',
@@ -844,16 +861,6 @@ class EmployeePortalApiController extends ApiController
             return $this->error('Employee profile not found', 404);
         }
 
-        // Check for missing punch out on previous records
-        $missingPunchOut = AttendanceLog::where('userid', $user->id)
-            ->whereNull('punch_out')
-            ->orderBy('log_date', 'desc')
-            ->first();
-
-        if ($missingPunchOut) {
-            return $this->error("You have a pending punch-out for {$missingPunchOut->log_date}. Please complete your project timings and punch out for that day first.", 403);
-        }
-
         $tz = $request->timezone ?: ($request->header('X-Timezone') ?: 'Asia/Dubai');
         try {
             $now = Carbon::now($tz);
@@ -862,6 +869,18 @@ class EmployeePortalApiController extends ApiController
             $now = Carbon::now($tz);
         }
         $today = $now->toDateString();
+
+        // Check for missing punch out strictly on previous days
+        $missingPunchOut = AttendanceLog::where('userid', $user->id)
+            ->whereDate('log_date', '<', $today)
+            ->whereNull('punch_out')
+            ->orderBy('log_date', 'desc')
+            ->first();
+
+        if ($missingPunchOut) {
+            $pendingDate = Carbon::parse($missingPunchOut->log_date)->toDateString();
+            return $this->error("You have a pending punch-out for {$pendingDate}. Please complete your project timings and punch out for that day first.", 403);
+        }
 
         $existingTodayLog = AttendanceLog::where('userid', $user->id)
             ->whereDate('log_date', $today)
