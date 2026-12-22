@@ -19,13 +19,17 @@ return [
 
     'allowed_methods' => ['*'],
 
-    'allowed_origins' => [
+    'allowed_origins' => array_values(array_filter([
         'https://metrostarcare-portal.vercel.app',
+        'https://metrostarcare-portal-git-dev-mostechllps-projects.vercel.app',
+        env('FRONTEND_URL'),
         'http://localhost:5173',
         'http://localhost:5174',
-    ],
+    ])),
 
-    'allowed_origins_patterns' => [],
+    'allowed_origins_patterns' => [
+        '#^https://metrostarcare-portal(-[a-z0-9-]+)?\.vercel\.app$#i',
+    ],
 
     'allowed_headers' => ['*'],
 
