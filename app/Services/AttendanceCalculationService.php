@@ -64,8 +64,9 @@ class AttendanceCalculationService
     /**
      * Calculate complete daily attendance metrics from unlimited IN/OUT punches.
      */
-    public function calculateDailySummary(Employee $employee, string $date): array
+    public function calculateDailySummary(Employee $employee, string $date, ?string $tz = null): array
     {
+        $tz = $tz ?: config('app.timezone', 'Asia/Kolkata');
         $schedule = $this->resolveScheduleForDate($employee, $date);
 
         $punches = AttendancePunch::where(function ($q) use ($employee) {
@@ -86,6 +87,7 @@ class AttendanceCalculationService
         $lastPunchOut = null;
         $missingPunchCount = 0;
         $openInTime = null;
+        $openInTz = null;
         $lastOutTime = null;
 
         // Build scheduled break windows for Split Duty shifts (gaps between consecutive segments)
@@ -136,6 +138,7 @@ class AttendanceCalculationService
                 }
 
                 $openInTime = $punchTime->copy();
+                $openInTz = $punch->timezone ?: $tz;
             } else {
                 $punchOutCount++;
                 $lastPunchOut = $punchTime->copy();
@@ -154,10 +157,47 @@ class AttendanceCalculationService
             }
         }
 
-        // Still punched IN without closing OUT (missing punch)
         $isCurrentlyIn = $openInTime !== null;
+        $closedWorkedMinutes = $totalWorkedMinutes;
+        $activeSessionMinutes = 0;
+
+        try {
+            $todayInTz = Carbon::now($tz)->toDateString();
+        } catch (\Throwable $e) {
+            $tz = 'Asia/Kolkata';
+            $todayInTz = Carbon::now($tz)->toDateString();
+        }
+        $isToday = ($date === $todayInTz);
+
         if ($isCurrentlyIn) {
-            $missingPunchCount++;
+            if (!$isToday) {
+                // On past dates, an unclosed IN at end of day is a genuine missing punch-out
+                $missingPunchCount++;
+            } else {
+                // On today, employee is actively working — include live elapsed time (unless late approval is pending/rejected)
+                $lateReq = \App\Models\AttendanceRequest::where('employee_id', $employee->id)
+                    ->where('request_date', $date)
+                    ->where('type', 'late_check_in')
+                    ->latest()
+                    ->first();
+
+                $blockedByLateReq = $lateReq && in_array($lateReq->status, ['pending', 'rejected'], true);
+
+                if (!$blockedByLateReq) {
+                    $sessionTz = $openInTz ?: $tz;
+                    try {
+                        $openInWall = Carbon::createFromFormat('Y-m-d H:i:s', $openInTime->format('Y-m-d H:i:s'), $sessionTz);
+                        $nowInWall = Carbon::now($sessionTz);
+                        if ($nowInWall->gt($openInWall)) {
+                            $activeSessionMinutes = (int) $openInWall->diffInMinutes($nowInWall);
+                        }
+                    } catch (\Throwable $e) {
+                        // Ignore timezone parse edge cases
+                    }
+                }
+
+                $totalWorkedMinutes = $closedWorkedMinutes + $activeSessionMinutes;
+            }
         }
 
         // Late arrival check against shift start_time + grace_period_minutes
@@ -201,6 +241,8 @@ class AttendanceCalculationService
             'first_punch_in_formatted' => $firstPunchIn?->format('h:i A'),
             'last_punch_out' => $lastPunchOut?->format('Y-m-d H:i:s'),
             'last_punch_out_formatted' => $lastPunchOut?->format('h:i A'),
+            'closed_worked_minutes' => $closedWorkedMinutes,
+            'active_session_minutes' => $activeSessionMinutes,
             'total_worked_minutes' => $totalWorkedMinutes,
             'total_worked_hours' => round($totalWorkedMinutes / 60, 2),
             'total_outside_minutes' => $totalOutsideMinutes,

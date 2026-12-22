@@ -171,8 +171,37 @@ class EmployeePortalApiController extends ApiController
         // Attendance stats for today
         $attendance = AttendanceLog::where('userid', $user->id)
             ->whereDate('log_date', $today)
-            ->select('punch_in', 'punch_out', 'punch_in_latitude', 'punch_in_longitude', 'punch_in_address', 'punch_out_latitude', 'punch_out_longitude', 'punch_out_address', 'working_hours', 'timezone')
+            ->select('id', 'punch_in', 'punch_out', 'punch_in_latitude', 'punch_in_longitude', 'punch_in_address', 'punch_out_latitude', 'punch_out_longitude', 'punch_out_address', 'working_hours', 'timezone')
             ->first();
+
+        // Reconcile against unified attendance_punches so HR edits or re-entries never leave stale punch_out
+        if ($user->employee) {
+            $lastPunchToday = \App\Models\AttendancePunch::where('employee_id', $user->employee->id)
+                ->whereDate('log_date', $today)
+                ->orderByDesc('punched_at')
+                ->orderByDesc('id')
+                ->first();
+
+            if ($lastPunchToday && $lastPunchToday->punch_type === 'in') {
+                if ($attendance && !is_null($attendance->punch_out)) {
+                    AttendanceLog::where('id', $attendance->id)->update([
+                        'punch_out' => null,
+                        'log_status' => 'IN',
+                    ]);
+                    $attendance->punch_out = null;
+                } elseif (!$attendance) {
+                    $attendance = AttendanceLog::create([
+                        'userid' => $user->id,
+                        'log_date' => $today,
+                        'punch_in' => $lastPunchToday->punched_at,
+                        'status' => 1,
+                        'log_status' => 'IN',
+                        'attendance_status' => 'present',
+                        'timezone' => $lastPunchToday->timezone ?? ($reqTz ?: 'Asia/Dubai'),
+                    ]);
+                }
+            }
+        }
 
         // Store raw punch_out status BEFORE formatting
         $isPunchedOut = $attendance && !is_null($attendance->punch_out);
@@ -710,6 +739,42 @@ class EmployeePortalApiController extends ApiController
             ->whereDate('log_date', $today)
             ->first();
 
+        // Reconcile against unified attendance_punches (single source of truth) & compute multi-session outside gap
+        $outsideGapMinutes = 0;
+        try {
+            $calc = app(\App\Services\AttendanceCalculationService::class);
+            $dailySummary = $calc->calculateDailySummary($employee, $today, $tz);
+            $outsideGapMinutes = (int) (($dailySummary['total_outside_minutes'] ?? 0) + ($dailySummary['scheduled_break_minutes'] ?? 0));
+
+            if ($dailySummary['total_punches'] > 0) {
+                if ($dailySummary['is_currently_in']) {
+                    if ($attendance && !is_null($attendance->punch_out)) {
+                        $attendance->update(['punch_out' => null, 'log_status' => 'IN']);
+                        $attendance->punch_out = null;
+                    } elseif (!$attendance) {
+                        $attendance = AttendanceLog::create([
+                            'userid' => $user->id,
+                            'log_date' => $today,
+                            'punch_in' => $dailySummary['first_punch_in'],
+                            'status' => 1,
+                            'log_status' => 'IN',
+                            'attendance_status' => ($dailySummary['late_minutes'] ?? 0) > 0 ? 'late' : 'present',
+                            'timezone' => $tz,
+                        ]);
+                    }
+                } elseif ($attendance && is_null($attendance->punch_out) && !empty($dailySummary['last_punch_out'])) {
+                    $attendance->update([
+                        'punch_out' => $dailySummary['last_punch_out'],
+                        'log_status' => 'OUT',
+                        'working_hours' => (int) ($dailySummary['closed_worked_minutes'] ?? $dailySummary['total_worked_minutes']),
+                    ]);
+                    $attendance->punch_out = $dailySummary['last_punch_out'];
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Punch status summary sync warning: ' . $e->getMessage());
+        }
+
         $hasLeaveToday = !$attendance && $leaveState['is_blocked_by_leave'];
 
         $lateRequest = AttendanceRequest::where('employee_id', $employee->id)
@@ -769,6 +834,7 @@ class EmployeePortalApiController extends ApiController
             'is_punched_in'          => (bool) ($attendance && is_null($attendance->punch_out)),
             'is_punched_out'         => (bool) ($attendance && !is_null($attendance->punch_out)),
             'is_reentry'             => $isReentry,
+            'outside_gap_minutes'    => $outsideGapMinutes,
             'has_pending_punch_out'  => $hasPendingPunchOut,
             'pending_punch_out_date' => $pendingPunchOutDate,
             'punch_in_time'          => ($attendance && $attendance->punch_in) ? $this->formatStoredTime($attendance->punch_in, $storedTz, $tz, 'h:i A') : null,

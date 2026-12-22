@@ -33,8 +33,9 @@ class MultiplePunchApiController extends ApiController
 
         $log->company_id = $employee->user?->company_id;
         $log->punch_in = $summary['first_punch_in'] ?? $log->punch_in;
-        $log->punch_out = $summary['last_punch_out'] ?? $log->punch_out;
-        $log->working_hours = (int) $summary['total_worked_minutes'];
+        $log->punch_out = $summary['is_currently_in'] ? null : $summary['last_punch_out'];
+        $log->log_status = $summary['is_currently_in'] ? 'IN' : 'OUT';
+        $log->working_hours = (int) ($summary['closed_worked_minutes'] ?? $summary['total_worked_minutes']);
         $log->is_overtime = $summary['overtime_minutes'] > 0;
         $log->attendance_status = $summary['late_minutes'] > 0 ? 'late' : 'present';
         $log->status = 'present';
@@ -103,7 +104,7 @@ class MultiplePunchApiController extends ApiController
             'created_by' => $user->id,
         ]);
 
-        $summary = $this->calculator->calculateDailySummary($employee, $today);
+        $summary = $this->calculator->calculateDailySummary($employee, $today, $tz);
         $this->syncAttendanceLog($employee, $today, $summary, $tz);
 
         return $this->success([
@@ -127,7 +128,7 @@ class MultiplePunchApiController extends ApiController
         $tz = $request->header('X-Timezone') ?? config('app.timezone', 'Asia/Kolkata');
         $date = $request->get('date', Carbon::now($tz)->toDateString());
 
-        $summary = $this->calculator->calculateDailySummary($employee, $date);
+        $summary = $this->calculator->calculateDailySummary($employee, $date, $tz);
 
         return $this->success($summary);
     }
