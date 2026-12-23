@@ -161,6 +161,7 @@ class LeaveAllocationApiController extends ApiController
                 );
 
                 return [
+                    'leave_type_id' => $leaveType->id,
                     'leave_type' => $leaveType->name,
                     'allocated' => $allocated,
                     'used' => $used,
