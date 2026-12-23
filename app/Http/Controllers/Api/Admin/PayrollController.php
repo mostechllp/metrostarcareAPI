@@ -2276,4 +2276,94 @@ class PayrollController extends Controller
             ],
         ]);
     }
+
+    /**
+     * Authenticated employee: fetch own payroll history.
+     */
+    public function myHistory(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        if (!$user) {
+            return response()->json(['success' => false, 'message' => 'Unauthenticated'], 401);
+        }
+
+        $query = Payroll::where('user_id', $user->id)
+            ->orderBy('pay_period_year', 'desc')
+            ->orderBy('pay_period_month', 'desc');
+
+        if ($request->filled('year')) {
+            $query->where('pay_period_year', (int) $request->query('year'));
+        }
+
+        $perPage = (int) $request->query('per_page', 10);
+        $paginated = $query->paginate($perPage);
+
+        $rows = $paginated->getCollection()->map(function ($p) {
+            $extra = is_array($p->data) ? $p->data : [];
+            return [
+                'id' => $p->id,
+                'month' => (int) $p->pay_period_month,
+                'year' => (int) $p->pay_period_year,
+                'gross_salary' => (float) ($p->gross_salary ?? 0),
+                'overtime' => (float) ($p->overtime ?? 0),
+                'total_deductions' => (float) ($p->deductions ?? 0),
+                'net_pay' => (float) ($p->net_pay ?? 0),
+                'currency' => $p->currency ?? 'INR',
+                'status' => $p->status ?? 'draft',
+                'payment_date' => $extra['payment_date'] ?? $p->updated_at?->toDateString(),
+            ];
+        })->values();
+
+        return response()->json([
+            'success' => true,
+            'data' => $rows,
+            'total' => $paginated->total(),
+            'per_page' => $paginated->perPage(),
+            'current_page' => $paginated->currentPage(),
+        ]);
+    }
+
+    /**
+     * Authenticated employee: fetch own payroll summary (YTD earnings & count).
+     */
+    public function mySummary(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        if (!$user) {
+            return response()->json(['success' => false, 'message' => 'Unauthenticated'], 401);
+        }
+
+        $query = Payroll::where('user_id', $user->id);
+
+        if ($request->filled('year')) {
+            $query->where('pay_period_year', (int) $request->query('year'));
+        }
+
+        $payrolls = $query->get();
+        $paid = $payrolls->filter(fn($p) => in_array(strtolower($p->status ?? ''), ['completed', 'paid', 'generated']));
+
+        return response()->json([
+            'success' => true,
+            'total_amount' => (float) $paid->sum('net_pay'),
+            'total_paid' => $paid->count(),
+        ]);
+    }
+
+    /**
+     * Authenticated employee: download own payslip PDF.
+     */
+    public function myDownloadPayslip(Request $request, $id)
+    {
+        $user = $request->user();
+        if (!$user) {
+            return response()->json(['success' => false, 'message' => 'Unauthenticated'], 401);
+        }
+
+        $payroll = Payroll::where('user_id', $user->id)->find($id);
+        if (!$payroll) {
+            return response()->json(['success' => false, 'message' => 'Payslip not found'], 404);
+        }
+
+        return $this->downloadPayslip($id);
+    }
 }
