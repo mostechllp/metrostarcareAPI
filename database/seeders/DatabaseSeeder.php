@@ -63,6 +63,7 @@ class DatabaseSeeder extends Seeder
             WarningsSeeder::class,
             WorkingHoursSeeder::class,
             ShiftSeeder::class,
+            HospitalMasterDataSeeder::class,
             ]);
         } finally {
             Schema::enableForeignKeyConstraints();

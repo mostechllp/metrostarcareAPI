@@ -32,7 +32,8 @@ Route::get('/run-hr-seeders', function () {
     Artisan::call('db:seed', ['--class' => 'Database\\Seeders\\LeaveCategoriesSeeder', '--force' => true]);
     Artisan::call('db:seed', ['--class' => 'Database\\Seeders\\ShiftSeeder', '--force' => true]);
     Artisan::call('db:seed', ['--class' => 'Database\\Seeders\\LeavePriorNoticePolicySeeder', '--force' => true]);
-    return 'HR Categories, Shifts & Prior-Notice Policies seeded safely';
+    Artisan::call('db:seed', ['--class' => 'Database\\Seeders\\HospitalMasterDataSeeder', '--force' => true]);
+    return 'HR Categories, Shifts, Prior-Notice Policies & Hospital Master Data seeded safely';
 });
 
 Route::get('/optimize-clear', function () {
