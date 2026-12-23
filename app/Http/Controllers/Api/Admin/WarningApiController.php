@@ -377,4 +377,57 @@ class WarningApiController extends ApiController
             }
         }
     }
+
+    /**
+     * List warnings issued to the authenticated employee.
+     */
+    public function myWarnings(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $employee = $user ? Employee::where('user_id', $user->id)->first() : null;
+
+        if (!$employee) {
+            return $this->error('Employee profile not found.', 404);
+        }
+
+        $query = Warning::with(['creator'])
+            ->where('employee_id', $employee->id);
+
+        if ($request->filled('search')) {
+            $search = $request->input('search');
+            $query->where(function ($q) use ($search) {
+                $q->where('title', 'like', "%{$search}%")
+                    ->orWhere('subject', 'like', "%{$search}%")
+                    ->orWhere('description', 'like', "%{$search}%");
+            });
+        }
+
+        $perPage = (int) $request->input('per_page', 10);
+        $warnings = $query->orderBy('created_at', 'desc')->paginate($perPage);
+
+        return $this->success($warnings, 'Warnings fetched successfully.');
+    }
+
+    /**
+     * Show a specific warning issued to the authenticated employee.
+     */
+    public function showMyWarning(Request $request, $id): JsonResponse
+    {
+        $user = $request->user();
+        $employee = $user ? Employee::where('user_id', $user->id)->first() : null;
+
+        if (!$employee) {
+            return $this->error('Employee profile not found.', 404);
+        }
+
+        $warning = Warning::with(['employee.user.department', 'employee.user.designation', 'creator'])
+            ->where('employee_id', $employee->id)
+            ->find($id);
+
+        if (!$warning) {
+            return $this->error('Warning record not found.', 404);
+        }
+
+        return $this->success($warning, 'Warning fetched successfully.');
+    }
 }

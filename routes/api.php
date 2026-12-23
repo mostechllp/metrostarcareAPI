@@ -1747,6 +1747,10 @@ Route::group(['middleware' => 'auth:api', 'prefix' => 'employee'], function () {
     Route::get('tasks/{taskId}', [EmployeeTaskApiController::class, 'show']);
     Route::patch('tasks/{taskId}/status', [EmployeeTaskApiController::class, 'updateStatus']);
 
+    // Warnings (Employee side — own warnings only)
+    Route::get('warnings', [WarningApiController::class, 'myWarnings']);
+    Route::get('warnings/{id}', [WarningApiController::class, 'showMyWarning']);
+
     //Assets
     Route::get('assets/{id}', [AssetApiController::class, 'employeeAssets']);
 
