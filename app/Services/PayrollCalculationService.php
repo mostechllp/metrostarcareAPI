@@ -35,8 +35,8 @@ class PayrollCalculationService
         $grossSalary = (float) $components->sum(fn($c) => (float) ($c->value ?? $c->amount ?? 0));
 
         // Holidays in this month
-        $holidayDates = Holiday::whereBetween('date', [$startOfMonth->toDateString(), $endOfMonth->toDateString()])
-            ->pluck('date')
+        $holidayDates = Holiday::whereBetween('holiday_date', [$startOfMonth->toDateString(), $endOfMonth->toDateString()])
+            ->pluck('holiday_date')
             ->map(fn($d) => Carbon::parse($d)->toDateString())
             ->all();
 

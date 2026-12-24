@@ -290,15 +290,17 @@ class PayrollController extends Controller
         // -----------------------------------------------
         // 1. Working days for the month (excl. Sundays & holidays)
         // -----------------------------------------------
-        // $holidays = Holiday::whereBetween('holiday_date', [$startDate, $endDate])
-        //     ->pluck('holiday_date')
-        //     ->map(fn($date) => Carbon::parse($date)->toDateString())
-        //     ->toArray();
+        $holidays = Holiday::whereBetween('holiday_date', [$startDate, $endDate])
+            ->pluck('holiday_date')
+            ->map(fn($date) => Carbon::parse($date)->toDateString())
+            ->toArray();
 
         $workingDays = 0;
         $cursor = $monthDate->copy()->startOfMonth();
         while ($cursor->lte($monthDate->copy()->endOfMonth())) {
-            $workingDays++;
+            if (!$cursor->isSunday() && !in_array($cursor->toDateString(), $holidays, true)) {
+                $workingDays++;
+            }
             $cursor->addDay();
         }
 
@@ -310,11 +312,11 @@ class PayrollController extends Controller
         $dailySalary = $workingDays > 0 ? ($monthlySalary / $workingDays) : 0;
 
         // -----------------------------------------------
-        // 3. Fetch approved leaves overlapping this month
+        // 3. Fetch approved leaves overlapping this month (case-insensitive status)
         // -----------------------------------------------
         $leaves = LeaveRequest::with('leaveType')
             ->where('employee_id', $employee->id)
-            ->where('status', 'Approved')
+            ->whereRaw('LOWER(status) = ?', ['approved'])
             ->where(function ($q) use ($startDate, $endDate) {
                 $q->whereBetween('start_date', [$startDate, $endDate])
                     ->orWhereBetween('end_date', [$startDate, $endDate])
@@ -325,31 +327,78 @@ class PayrollController extends Controller
             })
             ->get();
 
-        // -----------------------------------------------
-        // 4. Calculate leave days that fall within the month
-        // -----------------------------------------------
-        $monthStart = Carbon::parse($startDate);
-        $monthEnd = Carbon::parse($endDate);
+        // Identify LOP / Unpaid leave type IDs
+        $lopTypeIds = \App\Models\LeaveType::where(function ($q) {
+            $q->where('name', 'LIKE', '%LOP%')
+                ->orWhere('name', 'LIKE', '%Loss Of Pay%')
+                ->orWhere('name', 'LIKE', '%Loss of Pay%')
+                ->orWhere('name', 'LIKE', '%Unpaid%');
+        })->pluck('id')->all();
 
-        $totalLeaveDaysInMonth = 0;
-        $leavesWithDays = $leaves->map(function ($leave) use ($monthStart, $monthEnd, &$totalLeaveDaysInMonth) {
-            $leaveStart = Carbon::parse($leave->start_date)->max($monthStart);
-            $leaveEnd = Carbon::parse($leave->end_date)->min($monthEnd);
+        // -----------------------------------------------
+        // 4. Calculate leave days (clipped to month, excl. Sundays & holidays, half-day aware)
+        // -----------------------------------------------
+        $monthStart = Carbon::parse($startDate)->startOfDay();
+        $monthEnd = Carbon::parse($endDate)->startOfDay();
 
-            // Count only working days (Mon–Sat) within the leave range
-            $daysInMonth = 0;
-            $day = $leaveStart->copy();
-            while ($day->lte($leaveEnd)) {
-                if (!$day->isSunday()) {
-                    $daysInMonth += 1;
+        $totalLeaveDaysInMonth = 0.0;
+        $lop_days = 0.0;
+        $paidLeaveDaysInMonth = 0.0;
+
+        $leavesWithDays = $leaves->map(function ($leave) use (
+            $monthStart,
+            $monthEnd,
+            $holidays,
+            $lopTypeIds,
+            &$totalLeaveDaysInMonth,
+            &$lop_days,
+            &$paidLeaveDaysInMonth
+        ) {
+            $rawStart = Carbon::parse($leave->start_date)->startOfDay();
+            $rawEnd = Carbon::parse($leave->end_date)->startOfDay();
+            $leaveStart = $rawStart->lt($monthStart) ? $monthStart->copy() : $rawStart->copy();
+            $leaveEnd = $rawEnd->gt($monthEnd) ? $monthEnd->copy() : $rawEnd->copy();
+
+            $daysInMonth = 0.0;
+            if ($leaveStart->lte($leaveEnd)) {
+                if ($leaveStart->isSameDay($leaveEnd)) {
+                    if (!$leaveStart->isSunday() && !in_array($leaveStart->toDateString(), $holidays, true)) {
+                        $s1 = $leaveStart->isSameDay($rawStart) ? $leave->session1 : null;
+                        $s2 = $leaveEnd->isSameDay($rawEnd) ? $leave->session2 : null;
+                        if ((empty($s1) && empty($s2)) || ($s1 === 'morning' && $s2 === 'afternoon')) {
+                            $daysInMonth = 1.0;
+                        } else {
+                            $daysInMonth = 0.5;
+                        }
+                    }
+                } else {
+                    $day = $leaveStart->copy();
+                    while ($day->lte($leaveEnd)) {
+                        if (!$day->isSunday() && !in_array($day->toDateString(), $holidays, true)) {
+                            if ($day->isSameDay($rawStart) && $leave->session1 === 'afternoon') {
+                                $daysInMonth += 0.5;
+                            } elseif ($day->isSameDay($rawEnd) && $leave->session2 === 'morning') {
+                                $daysInMonth += 0.5;
+                            } else {
+                                $daysInMonth += 1.0;
+                            }
+                        }
+                        $day->addDay();
+                    }
                 }
-                $day->addDay();
             }
 
+            $isLop = in_array($leave->leave_type_id, $lopTypeIds, true);
             $totalLeaveDaysInMonth += $daysInMonth;
+            if ($isLop) {
+                $lop_days += $daysInMonth;
+            } else {
+                $paidLeaveDaysInMonth += $daysInMonth;
+            }
 
             return array_merge($leave->toArray(), [
-                'days_in_month' => $daysInMonth,
+                'days_in_month' => round($daysInMonth, 2),
+                'is_lop' => $isLop,
             ]);
         });
 
@@ -361,10 +410,9 @@ class PayrollController extends Controller
             ->sum('allocated_days');
 
         // -----------------------------------------------
-        // 6. LOP Calculation: >1.5 days/month = Loss of Pay
+        // 6. LOP Calculation based on actual Loss Of Pay / Unpaid leave days
         // -----------------------------------------------
-        $lop_threshold = 1.5;
-        $lop_days = max(0, $totalLeaveDaysInMonth - $lop_threshold);
+        $lop_threshold = 0;
         $lop_deduction = round($dailySalary * $lop_days, 2);
 
         return response()->json([
@@ -372,6 +420,7 @@ class PayrollController extends Controller
             'data' => [
                 'leaves' => $leavesWithDays,
                 'total_leave_days_in_month' => round($totalLeaveDaysInMonth, 2),
+                'paid_leave_days_in_month' => round($paidLeaveDaysInMonth, 2),
                 'lop_threshold_days' => $lop_threshold,
                 'lop_days' => round($lop_days, 2),
                 'lop_deduction_amount' => $lop_deduction,
@@ -826,17 +875,19 @@ class PayrollController extends Controller
         $startDate = $monthDate->copy()->startOfMonth()->toDateString();
         $endDate = $monthDate->copy()->endOfMonth()->toDateString();
 
-        // 1. Fetch holidays and calculate working days
-        // $holidays = Holiday::whereBetween('holiday_date', [$startDate, $endDate])
-        //     ->pluck('holiday_date')
-        //     ->map(fn($date) => Carbon::parse($date)->toDateString())
-        //     ->toArray();
+        // 1. Fetch holidays and calculate actual working days (excl. Sundays & holidays)
+        $holidays = Holiday::whereBetween('holiday_date', [$startDate, $endDate])
+            ->pluck('holiday_date')
+            ->map(fn($date) => Carbon::parse($date)->toDateString())
+            ->toArray();
 
         $workingDays = 0;
         $currentDate = $monthDate->copy()->startOfMonth();
         $endOfMonth = $monthDate->copy()->endOfMonth();
         while ($currentDate->lte($endOfMonth)) {
-            $workingDays++;
+            if (!$currentDate->isSunday() && !in_array($currentDate->toDateString(), $holidays, true)) {
+                $workingDays++;
+            }
             $currentDate->addDay();
         }
 
@@ -849,76 +900,102 @@ class PayrollController extends Controller
             $monthlySalary = $employeeSalaryComponents->sum('value');
         }
 
-        // 3. Calculate Rates
+        // 3. Calculate Rates using employee category / default required daily hours (Doctor 8h, Non-Doctor 9h)
+        $dailyHours = max(1, (float) $employee->getRequiredDailyHours());
         $dailySalary = $workingDays > 0 ? ($monthlySalary / $workingDays) : 0;
-        $normalHourlyRate = $dailySalary / 9;
+        $normalHourlyRate = $dailySalary / $dailyHours;
         $overtimeRatePerHour = $normalHourlyRate * 1.25;
         $overtimeRatePerMinute = $overtimeRatePerHour / 60;
 
-        // Fetch completed attendance records
-        $attendanceLogs = AttendanceLog::with('breaks')
-            ->where('userid', $employee->user_id)
-            ->whereBetween('log_date', [$startDate, $endDate])
-            ->where('log_status', 'out')
-            ->whereNotNull('punch_in')
-            ->whereNotNull('punch_out')
-            ->get();
-
+        // 4. Calculate accurate OT per day using AttendanceCalculationService (shift, split duty, multi-punch aware)
+        $attendanceCalculator = app(\App\Services\AttendanceCalculationService::class);
         $overtimeDetails = [];
         $totalOvertimeMinutes = 0;
         $totalOvertimeAmount = 0;
 
-        foreach ($attendanceLogs as $log) {
-            $punchIn = Carbon::parse($log->punch_in);
-            $punchOut = Carbon::parse($log->punch_out);
+        $cursor = $monthDate->copy()->startOfMonth();
+        while ($cursor->lte($endOfMonth)) {
+            $dateStr = $cursor->toDateString();
+            $daily = $attendanceCalculator->calculateDailySummary($employee, $dateStr);
 
-            $totalMinutes = $punchIn->diffInMinutes($punchOut);
-
-            // Calculate total break time
-            $totalBreakMinutes = 0;
-            if ($log->breaks) {
-                foreach ($log->breaks as $break) {
-                    if ($break->duration_minutes) {
-                        $totalBreakMinutes += $break->duration_minutes;
-                    } elseif ($break->start_time && $break->end_time) {
-                        $totalBreakMinutes += Carbon::parse($break->start_time)->diffInMinutes(Carbon::parse($break->end_time));
-                    }
-                }
-            }
-
-            // Deduct excess break time if break is greater than 1 hour (60 minutes)
-            if ($totalBreakMinutes > 60) {
-                $excessBreak = $totalBreakMinutes - 60;
-                $totalMinutes -= $excessBreak;
-            }
-
-            $standardMinutes = 9 * 60; // 9 hours (including 1 hour break)
-
-            if ($totalMinutes > $standardMinutes) {
-                if ($log->is_overtime = true) {
-
-                    $overtimeMins = $totalMinutes - $standardMinutes;
-
-                    $hours = floor($overtimeMins / 60);
+            if ($daily['total_punches'] > 0) {
+                $overtimeMins = (int) ($daily['overtime_minutes'] ?? 0);
+                if ($overtimeMins > 0) {
+                    $hours = intdiv($overtimeMins, 60);
                     $minutes = $overtimeMins % 60;
-
                     $overtimeAmount = $overtimeMins * $overtimeRatePerMinute;
 
                     $overtimeDetails[] = [
-                        'date' => $log->log_date,
-                        'punch_in' => $log->punch_in,
-                        'punch_out' => $log->punch_out,
-                        'total_working_minutes' => round($totalMinutes, 2),
+                        'date' => $dateStr,
+                        'punch_in' => $daily['first_punch_in'] ?? null,
+                        'punch_out' => $daily['last_punch_out'] ?? null,
+                        'shift_name' => $daily['shift_name'] ?? null,
+                        'total_working_minutes' => round((float) ($daily['total_worked_minutes'] ?? 0), 2),
                         'overtime_duration' => sprintf('%02d:%02d', $hours, $minutes),
                         'overtime_minutes' => round($overtimeMins, 2),
                         'overtime_amount' => round($overtimeAmount, 2),
-                        'breaks' => $log->breaks
+                        'breaks' => [],
                     ];
 
                     $totalOvertimeMinutes += $overtimeMins;
                     $totalOvertimeAmount += $overtimeAmount;
                 }
+            } else {
+                // Fallback to legacy attendance_logs for employees without multi-punch records
+                $legacyLogs = AttendanceLog::with('breaks')
+                    ->where('userid', $employee->user_id)
+                    ->whereDate('log_date', $dateStr)
+                    ->where('log_status', 'out')
+                    ->whereNotNull('punch_in')
+                    ->whereNotNull('punch_out')
+                    ->get();
+
+                $standardMinutes = (int) round($dailyHours * 60);
+
+                foreach ($legacyLogs as $log) {
+                    $punchIn = Carbon::parse($log->punch_in);
+                    $punchOut = Carbon::parse($log->punch_out);
+                    $totalMinutes = $punchIn->diffInMinutes($punchOut);
+
+                    $totalBreakMinutes = 0;
+                    if ($log->breaks) {
+                        foreach ($log->breaks as $break) {
+                            if ($break->duration_minutes) {
+                                $totalBreakMinutes += $break->duration_minutes;
+                            } elseif ($break->start_time && $break->end_time) {
+                                $totalBreakMinutes += Carbon::parse($break->start_time)->diffInMinutes(Carbon::parse($break->end_time));
+                            }
+                        }
+                    }
+
+                    if ($totalBreakMinutes > 60) {
+                        $totalMinutes -= ($totalBreakMinutes - 60);
+                    }
+
+                    if ($totalMinutes > $standardMinutes) {
+                        $overtimeMins = $totalMinutes - $standardMinutes;
+                        $hours = floor($overtimeMins / 60);
+                        $minutes = $overtimeMins % 60;
+                        $overtimeAmount = $overtimeMins * $overtimeRatePerMinute;
+
+                        $overtimeDetails[] = [
+                            'date' => $log->log_date,
+                            'punch_in' => $log->punch_in,
+                            'punch_out' => $log->punch_out,
+                            'total_working_minutes' => round($totalMinutes, 2),
+                            'overtime_duration' => sprintf('%02d:%02d', $hours, $minutes),
+                            'overtime_minutes' => round($overtimeMins, 2),
+                            'overtime_amount' => round($overtimeAmount, 2),
+                            'breaks' => $log->breaks,
+                        ];
+
+                        $totalOvertimeMinutes += $overtimeMins;
+                        $totalOvertimeAmount += $overtimeAmount;
+                    }
+                }
             }
+
+            $cursor->addDay();
         }
 
         $totalOvertimeHours = floor($totalOvertimeMinutes / 60);
