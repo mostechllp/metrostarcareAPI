@@ -47,6 +47,7 @@ class ShiftApiController extends ApiController
             'start_time' => 'required|date_format:H:i,H:i:s',
             'end_time' => 'required|date_format:H:i,H:i:s',
             'break_minutes' => 'nullable|integer|min:0|max:720',
+            'break_type' => 'nullable|in:straight,split,team_parallel',
             'required_hours' => 'nullable|numeric|min:1|max:24',
             'employee_category' => 'nullable|in:all,doctor,non_doctor',
             'is_split_duty' => 'nullable|boolean',
@@ -54,6 +55,7 @@ class ShiftApiController extends ApiController
             'shift_segments.*.label' => 'required_with:shift_segments|string|max:100',
             'shift_segments.*.start_time' => 'required_with:shift_segments|date_format:H:i,H:i:s',
             'shift_segments.*.end_time' => 'required_with:shift_segments|date_format:H:i,H:i:s',
+            'shift_segments.*.break_minutes' => 'nullable|integer|min:0|max:240',
             'grace_period_minutes' => 'nullable|integer|min:0|max:120',
             'description' => 'nullable|string',
             'is_active' => 'nullable|boolean',
@@ -61,6 +63,7 @@ class ShiftApiController extends ApiController
 
         $data['employee_category'] = $data['employee_category'] ?? 'all';
         $data['break_minutes'] = $data['break_minutes'] ?? 0;
+        $data['break_type'] = $data['break_type'] ?? ($request->boolean('is_split_duty', false) ? 'split' : 'straight');
         $data['grace_period_minutes'] = $data['grace_period_minutes'] ?? 15;
         $data['is_split_duty'] = $request->boolean('is_split_duty', false);
         $data['is_active'] = $request->boolean('is_active', true);
@@ -93,6 +96,7 @@ class ShiftApiController extends ApiController
             'start_time' => 'sometimes|required|date_format:H:i,H:i:s',
             'end_time' => 'sometimes|required|date_format:H:i,H:i:s',
             'break_minutes' => 'nullable|integer|min:0|max:720',
+            'break_type' => 'nullable|in:straight,split,team_parallel',
             'required_hours' => 'nullable|numeric|min:1|max:24',
             'employee_category' => 'nullable|in:all,doctor,non_doctor',
             'is_split_duty' => 'nullable|boolean',
@@ -100,6 +104,7 @@ class ShiftApiController extends ApiController
             'shift_segments.*.label' => 'required_with:shift_segments|string|max:100',
             'shift_segments.*.start_time' => 'required_with:shift_segments|date_format:H:i,H:i:s',
             'shift_segments.*.end_time' => 'required_with:shift_segments|date_format:H:i,H:i:s',
+            'shift_segments.*.break_minutes' => 'nullable|integer|min:0|max:240',
             'grace_period_minutes' => 'nullable|integer|min:0|max:120',
             'description' => 'nullable|string',
             'is_active' => 'nullable|boolean',
@@ -264,6 +269,99 @@ class ShiftApiController extends ApiController
             'default_daily_hours' => $employee->getRequiredDailyHours(),
             'current_shift' => $current,
             'upcoming_shifts' => $upcoming,
+        ]);
+    }
+
+    /**
+     * Duty Roster Matrix View (supports 15-day Doctor roster, 7-day weekly & 1-day advance planning).
+     */
+    public function roster(Request $request): JsonResponse
+    {
+        $startDate = $request->filled('start_date')
+            ? Carbon::parse($request->start_date)->startOfDay()
+            : Carbon::today()->startOfDay();
+        $days = min(31, max(1, (int) $request->input('days', 15)));
+        $endDate = $startDate->copy()->addDays($days - 1);
+
+        $dates = [];
+        $cursor = $startDate->copy();
+        while ($cursor->lte($endDate)) {
+            $dates[] = [
+                'date' => $cursor->toDateString(),
+                'label' => $cursor->format('d M'),
+                'day' => $cursor->format('D'),
+                'is_sunday' => $cursor->isSunday(),
+            ];
+            $cursor->addDay();
+        }
+
+        $empQuery = Employee::with(['user.department:id,name', 'user.designation:id,name'])
+            ->whereHas('user', function ($q) use ($request) {
+                $q->where('status', 'active')->where('type', '!=', 'admin');
+                if ($request->filled('department_id')) {
+                    $q->where('department_id', $request->department_id);
+                }
+            });
+
+        if ($request->filled('employee_category') && in_array($request->employee_category, ['doctor', 'non_doctor'], true)) {
+            $empQuery->where('employee_category', $request->employee_category);
+        }
+
+        $employees = $empQuery->orderBy('first_name')->get();
+        $empIds = $employees->pluck('id')->all();
+
+        $assignments = EmployeeShift::with('shift')
+            ->whereIn('employee_id', $empIds)
+            ->where('is_active', true)
+            ->whereDate('effective_from', '<=', $endDate->toDateString())
+            ->where(function ($q) use ($startDate) {
+                $q->whereNull('effective_to')
+                    ->orWhereDate('effective_to', '>=', $startDate->toDateString());
+            })
+            ->orderByDesc('effective_from')
+            ->get()
+            ->groupBy('employee_id');
+
+        $rows = $employees->map(function ($emp) use ($dates, $assignments) {
+            $empAssignments = $assignments->get($emp->id, collect());
+            $schedule = [];
+
+            foreach ($dates as $d) {
+                $dateStr = $d['date'];
+                $match = $empAssignments->first(function ($a) use ($dateStr) {
+                    $from = $a->effective_from ? Carbon::parse($a->effective_from)->toDateString() : null;
+                    $to = $a->effective_to ? Carbon::parse($a->effective_to)->toDateString() : null;
+                    return $from && $from <= $dateStr && (!$to || $to >= $dateStr);
+                });
+
+                $schedule[$dateStr] = $match && $match->shift ? [
+                    'assignment_id' => $match->id,
+                    'shift_id' => $match->shift->id,
+                    'shift_name' => $match->shift->name,
+                    'shift_code' => $match->shift->code,
+                    'is_split_duty' => (bool) $match->shift->is_split_duty,
+                    'break_type' => $match->shift->break_type ?? 'straight',
+                    'required_hours' => (float) $match->shift->required_hours,
+                ] : null;
+            }
+
+            return [
+                'employee_id' => $emp->id,
+                'employee_code' => $emp->employee_id,
+                'employee_name' => trim(($emp->first_name ?? '') . ' ' . ($emp->last_name ?? '')),
+                'employee_category' => $emp->employee_category ?? 'non_doctor',
+                'department' => $emp->user?->department?->name ?? '-',
+                'designation' => $emp->user?->designation?->name ?? '-',
+                'schedule' => $schedule,
+            ];
+        })->values();
+
+        return $this->success([
+            'start_date' => $startDate->toDateString(),
+            'end_date' => $endDate->toDateString(),
+            'days' => $days,
+            'dates' => $dates,
+            'rows' => $rows,
         ]);
     }
 }

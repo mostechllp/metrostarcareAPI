@@ -95,7 +95,7 @@ class PayrollCalculationService
                 }
             }
 
-            if (in_array($leave->leave_type_id, $lopTypeIds, true)) {
+            if ((bool) ($leave->is_lop ?? false) || in_array($leave->leave_type_id, $lopTypeIds, true)) {
                 $lopLeaveDays += $days;
             } else {
                 $paidLeaveDays += $days;
@@ -164,7 +164,8 @@ class PayrollCalculationService
         $lopDeduction = round($totalLopDays * $perDayRate, 2);
         $overtimeHours = round($totalOvertimeMinutes / 60, 2);
         $overtimeAmount = round($overtimeHours * $hourlyRate, 2);
-        $netPay = round(max(0, $grossSalary + $overtimeAmount - $lopDeduction), 2);
+        // Overtime is excluded from the regular monthly payslip and paid separately next month
+        $netPay = round(max(0, $grossSalary - $lopDeduction), 2);
 
         return [
             'employee_id' => $employee->id,
@@ -191,6 +192,7 @@ class PayrollCalculationService
             'per_day_rate' => round($perDayRate, 2),
             'hourly_rate' => round($hourlyRate, 2),
             'overtime_amount' => $overtimeAmount,
+            'ot_included_in_payroll' => false,
             'lop_deduction' => $lopDeduction,
             'net_pay' => $netPay,
             'salary_components' => $components->map(fn($c) => [

@@ -388,7 +388,7 @@ class PayrollController extends Controller
                 }
             }
 
-            $isLop = in_array($leave->leave_type_id, $lopTypeIds, true);
+            $isLop = ((bool) ($leave->is_lop ?? false)) || in_array($leave->leave_type_id, $lopTypeIds, true);
             $totalLeaveDaysInMonth += $daysInMonth;
             if ($isLop) {
                 $lop_days += $daysInMonth;

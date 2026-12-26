@@ -4,6 +4,7 @@ use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\Auth\LoginController;
 use App\Http\Controllers\Api\Auth\ForgotPasswordApiController;
 use App\Http\Controllers\Api\Admin\OffboardingApiController;
+use App\Http\Controllers\Api\OvertimeClaimApiController;
 use App\Http\Controllers\Api\Admin\OffboardingChecklistApiController;
 use App\Http\Controllers\Api\Admin\EmployeeApiController;
 use App\Http\Controllers\Api\Admin\OrganizationApiController;
@@ -255,6 +256,7 @@ Route::group(['middleware' => 'auth:api', 'prefix' => 'admin'], function () {
 
     // Shift & Duty Time Management (incl. Split Duty & Rotating Schedules)
     Route::get('shifts', [ShiftApiController::class, 'index']);
+    Route::get('shifts/roster', [ShiftApiController::class, 'roster']);
     Route::post('shifts', [ShiftApiController::class, 'store']);
     Route::get('shifts/assignments', [ShiftApiController::class, 'assignments']);
     Route::post('shifts/assign', [ShiftApiController::class, 'assignShift']);
@@ -262,6 +264,11 @@ Route::group(['middleware' => 'auth:api', 'prefix' => 'admin'], function () {
     Route::get('shifts/{shift}', [ShiftApiController::class, 'show']);
     Route::put('shifts/{shift}', [ShiftApiController::class, 'update']);
     Route::delete('shifts/{shift}', [ShiftApiController::class, 'destroy']);
+
+    // Separate Overtime Claims (excluded from regular monthly payslip)
+    Route::get('overtime-claims', [OvertimeClaimApiController::class, 'index']);
+    Route::post('overtime-claims/{id}/status', [OvertimeClaimApiController::class, 'updateStatus']);
+    Route::post('overtime-claims/{id}/payment-status', [OvertimeClaimApiController::class, 'updatePaymentStatus']);
 
     // Multiple Punch-In / Punch-Out (HR review & corrections)
     Route::get('multi-punch/summary', [MultiplePunchApiController::class, 'adminSummary']);
@@ -1713,6 +1720,7 @@ Route::group(['middleware' => 'auth:api', 'prefix' => 'employee'], function () {
 
     // Leaves
     Route::get('leaves', [EmployeePortalApiController::class, 'leaves']);
+    Route::post('leaves/split', [EmployeePortalApiController::class, 'storeSplitLeave']);
     Route::get('leaves/{leave}', [EmployeePortalApiController::class, 'showLeave']);
     Route::get('leave-balance', [EmployeePortalApiController::class, 'leaveTypesAndBalance']);
     Route::post('leaves', [EmployeePortalApiController::class, 'storeLeave']);
@@ -1755,6 +1763,11 @@ Route::group(['middleware' => 'auth:api', 'prefix' => 'employee'], function () {
     Route::get('payroll/history', [PayrollController::class, 'myHistory']);
     Route::get('payroll/summary', [PayrollController::class, 'mySummary']);
     Route::get('payroll/{id}/download', [PayrollController::class, 'myDownloadPayslip']);
+
+    // Separate Overtime Claims (Employee side)
+    Route::get('overtime-claims', [OvertimeClaimApiController::class, 'myClaims']);
+    Route::post('overtime-claims', [OvertimeClaimApiController::class, 'storeClaim']);
+    Route::delete('overtime-claims/{id}', [OvertimeClaimApiController::class, 'deleteClaim']);
 
     //Assets
     Route::get('assets/{id}', [AssetApiController::class, 'employeeAssets']);

@@ -16,6 +16,8 @@ class LeaveRequest extends Model
         'reason',
         'duration_days',
         'claim_salary',
+        'is_lop',
+        'split_group_id',
         'document',
         'status',
         'approved_by',
@@ -27,6 +29,7 @@ class LeaveRequest extends Model
     protected $casts = [
         'start_date' => 'date:Y-m-d',
         'end_date'   => 'date:Y-m-d',
+        'is_lop'     => 'boolean',
     ];
 
     public function employee()

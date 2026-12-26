@@ -42,14 +42,21 @@ class LeaveApiController extends ApiController
     {
         $request->validate([
             'status' => 'required|in:approved,rejected',
-            'admin_remark' => 'nullable|string'
+            'admin_remark' => 'nullable|string',
+            'is_lop' => 'nullable|boolean',
         ]);
 
-        $leaveRequest->update([
+        $update = [
             'status' => $request->status,
             'admin_remark' => $request->admin_remark,
-            'approved_by' => auth('api')->id()
-        ]);
+            'approved_by' => auth('api')->id(),
+        ];
+
+        if ($request->has('is_lop')) {
+            $update['is_lop'] = $request->boolean('is_lop');
+        }
+
+        $leaveRequest->update($update);
 
         return $this->success($leaveRequest->load(['employee.user', 'leaveType', 'approver']), "Leave request {$request->status} successfully.");
     }

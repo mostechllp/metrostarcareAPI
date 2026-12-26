@@ -2752,4 +2752,102 @@ class EmployeePortalApiController extends ApiController
 
         return false;
     }
+
+    /**
+     * Store a split leave request composed of multiple leave-type segments
+     * (e.g., 5 days = 1 Emergency + 2 Sick + 2 Annual).
+     */
+    public function storeSplitLeave(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $employee = $user ? Employee::where('user_id', $user->id)->first() : null;
+
+        if (!$employee) {
+            return $this->error('Employee profile not found.', 404);
+        }
+
+        $data = $request->validate([
+            'reason' => 'required|string|max:1000',
+            'segments' => 'required|array|min:2|max:10',
+            'segments.*.leave_type_id' => 'required|exists:leave_types,id',
+            'segments.*.start_date' => 'required|date',
+            'segments.*.end_date' => 'required|date|after_or_equal:segments.*.start_date',
+            'segments.*.session1' => 'nullable|in:morning,afternoon',
+            'segments.*.session2' => 'nullable|in:morning,afternoon',
+        ]);
+
+        $tz = $request->header('X-Timezone', config('app.timezone', 'Asia/Kolkata'));
+        $groupId = 'SPLIT-' . strtoupper(uniqid());
+        $created = [];
+
+        \Illuminate\Support\Facades\DB::beginTransaction();
+        try {
+            foreach ($data['segments'] as $idx => $seg) {
+                $s = Carbon::parse($seg['start_date'])->startOfDay();
+                $e = Carbon::parse($seg['end_date'])->startOfDay();
+                $session1 = $seg['session1'] ?? 'morning';
+                $session2 = $seg['session2'] ?? 'afternoon';
+
+                // Prior-notice validation if helper exists
+                if (method_exists($this, 'validatePriorNotice')) {
+                    $noticeError = $this->validatePriorNotice($employee, (int) $seg['leave_type_id'], $seg['start_date'], $tz);
+                    if ($noticeError) {
+                        \Illuminate\Support\Facades\DB::rollBack();
+                        return $this->error('Segment #' . ($idx + 1) . ': ' . $noticeError, 422);
+                    }
+                }
+
+                // Calculate duration excluding Sundays
+                $duration = 0.0;
+                if ($s->isSameDay($e)) {
+                    if (!$s->isSunday()) {
+                        $duration = ($session1 === 'morning' && $session2 === 'afternoon') ? 1.0 : 0.5;
+                    }
+                } else {
+                    $cur = $s->copy();
+                    while ($cur->lte($e)) {
+                        if (!$cur->isSunday()) {
+                            if ($cur->isSameDay($s) && $session1 === 'afternoon') {
+                                $duration += 0.5;
+                            } elseif ($cur->isSameDay($e) && $session2 === 'morning') {
+                                $duration += 0.5;
+                            } else {
+                                $duration += 1.0;
+                            }
+                        }
+                        $cur->addDay();
+                    }
+                }
+
+                if ($duration <= 0) {
+                    \Illuminate\Support\Facades\DB::rollBack();
+                    return $this->error('Segment #' . ($idx + 1) . ' has 0 working days.', 422);
+                }
+
+                $created[] = LeaveRequest::create([
+                    'employee_id' => $employee->id,
+                    'leave_type_id' => $seg['leave_type_id'],
+                    'start_date' => $s->toDateString(),
+                    'end_date' => $e->toDateString(),
+                    'session1' => $session1,
+                    'session2' => $session2,
+                    'duration_days' => $duration,
+                    'reason' => $data['reason'],
+                    'claim_salary' => 0,
+                    'is_lop' => false,
+                    'split_group_id' => $groupId,
+                    'status' => 'pending',
+                ]);
+            }
+            \Illuminate\Support\Facades\DB::commit();
+        } catch (\Throwable $ex) {
+            \Illuminate\Support\Facades\DB::rollBack();
+            return $this->error('Failed to submit split leave request: ' . $ex->getMessage(), 500);
+        }
+
+        return $this->success([
+            'split_group_id' => $groupId,
+            'segments' => $created,
+        ], 'Split leave request submitted successfully (' . count($created) . ' segments).', 201);
+    }
 }

@@ -16,6 +16,7 @@ class Shift extends Model
         'start_time',
         'end_time',
         'break_minutes',
+        'break_type',
         'required_hours',
         'employee_category',
         'is_split_duty',
@@ -54,7 +55,9 @@ class Shift extends Model
                     if ($end->lessThan($start)) {
                         $end->addDay();
                     }
-                    $total += $start->diffInMinutes($end);
+                    $segMinutes = $start->diffInMinutes($end);
+                    $segBreak = (int) ($segment['break_minutes'] ?? 0);
+                    $total += max(0, $segMinutes - $segBreak);
                 }
             }
             return $total;
