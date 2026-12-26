@@ -199,4 +199,124 @@ class HrAnalyticsReportApiController extends ApiController
             'records' => $flagged,
         ]);
     }
+
+    /**
+     * Monthly Duty Roster Summary Report (Employee-wise & Department-wise, JSON or CSV).
+     * GET /api/admin/hr-reports/roster-summary?month=12&year=2026&export=csv
+     */
+    public function rosterSummary(Request $request)
+    {
+        $month = (int) $request->get('month', date('n'));
+        $year = (int) $request->get('year', date('Y'));
+
+        $startOfMonth = Carbon::createFromDate($year, $month, 1)->startOfDay();
+        $endOfMonth = $startOfMonth->copy()->endOfMonth()->startOfDay();
+        $daysInMonth = $startOfMonth->daysInMonth;
+
+        $employees = Employee::with(['user.department:id,name', 'user.designation:id,name'])
+            ->whereHas('user', fn($q) => $q->where('status', 'active')->where('type', '!=', 'admin'))
+            ->orderBy('first_name')
+            ->get();
+
+        $empIds = $employees->pluck('id')->all();
+        $assignments = \App\Models\EmployeeShift::with('shift')
+            ->whereIn('employee_id', $empIds)
+            ->where('is_active', true)
+            ->whereDate('effective_from', '<=', $endOfMonth->toDateString())
+            ->where(function ($q) use ($startOfMonth) {
+                $q->whereNull('effective_to')
+                    ->orWhereDate('effective_to', '>=', $startOfMonth->toDateString());
+            })
+            ->orderByDesc('effective_from')
+            ->get()
+            ->groupBy('employee_id');
+
+        $records = [];
+        $deptTotals = [];
+
+        foreach ($employees as $emp) {
+            $empAssignments = $assignments->get($emp->id, collect());
+            $deptName = $emp->user?->department?->name ?? 'Unassigned';
+            $assignedDays = 0;
+            $splitDays = 0;
+            $shiftCounts = [];
+
+            $cursor = $startOfMonth->copy();
+            while ($cursor->lte($endOfMonth)) {
+                $dateStr = $cursor->toDateString();
+                $match = $empAssignments->first(function ($a) use ($dateStr) {
+                    $from = $a->effective_from ? Carbon::parse($a->effective_from)->toDateString() : null;
+                    $to = $a->effective_to ? Carbon::parse($a->effective_to)->toDateString() : null;
+                    return $from && $from <= $dateStr && (!$to || $to >= $dateStr);
+                });
+
+                if ($match && $match->shift) {
+                    $assignedDays++;
+                    if ($match->shift->is_split_duty) {
+                        $splitDays++;
+                    }
+                    $sName = $match->shift->name;
+                    $shiftCounts[$sName] = ($shiftCounts[$sName] ?? 0) + 1;
+                }
+                $cursor->addDay();
+            }
+
+            arsort($shiftCounts);
+            $primaryShift = !empty($shiftCounts) ? array_key_first($shiftCounts) : 'Not Assigned';
+            $unassignedDays = max(0, $daysInMonth - $assignedDays);
+
+            $row = [
+                'employee_id' => $emp->id,
+                'employee_code' => $emp->employee_id,
+                'employee_name' => trim(($emp->first_name ?? '') . ' ' . ($emp->last_name ?? '')),
+                'employee_category' => $emp->employee_category ?? 'non_doctor',
+                'department' => $deptName,
+                'designation' => $emp->user?->designation?->name ?? '-',
+                'days_in_month' => $daysInMonth,
+                'assigned_days' => $assignedDays,
+                'split_duty_days' => $splitDays,
+                'unassigned_days' => $unassignedDays,
+                'primary_shift' => $primaryShift,
+            ];
+            $records[] = $row;
+
+            if (!isset($deptTotals[$deptName])) {
+                $deptTotals[$deptName] = [
+                    'department' => $deptName,
+                    'employees' => 0,
+                    'assigned_days' => 0,
+                    'split_duty_days' => 0,
+                    'unassigned_days' => 0,
+                ];
+            }
+            $deptTotals[$deptName]['employees']++;
+            $deptTotals[$deptName]['assigned_days'] += $assignedDays;
+            $deptTotals[$deptName]['split_duty_days'] += $splitDays;
+            $deptTotals[$deptName]['unassigned_days'] += $unassignedDays;
+        }
+
+        if ($request->get('export') === 'csv') {
+            $headers = [
+                'Employee ID', 'Code', 'Employee Name', 'Category', 'Department',
+                'Designation', 'Days in Month', 'Assigned Days', 'Split Duty Days',
+                'Unassigned Days', 'Primary Shift',
+            ];
+            $csvRows = array_map(fn($r) => [
+                $r['employee_id'], $r['employee_code'], $r['employee_name'], $r['employee_category'],
+                $r['department'], $r['designation'], $r['days_in_month'], $r['assigned_days'],
+                $r['split_duty_days'], $r['unassigned_days'], $r['primary_shift'],
+            ], $records);
+
+            return $this->streamCsv("roster-summary-{$year}-{$month}.csv", $headers, $csvRows);
+        }
+
+        return $this->success([
+            'month' => $month,
+            'year' => $year,
+            'days_in_month' => $daysInMonth,
+            'total_employees' => count($records),
+            'department_summary' => array_values($deptTotals),
+            'records' => $records,
+        ]);
+    }
 }

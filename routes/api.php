@@ -255,34 +255,35 @@ Route::group(['middleware' => 'auth:api', 'prefix' => 'admin'], function () {
     Route::apiResource('companies', CompanyApiController::class);
 
     // Shift & Duty Time Management (incl. Split Duty & Rotating Schedules)
-    Route::get('shifts', [ShiftApiController::class, 'index']);
-    Route::get('shifts/roster', [ShiftApiController::class, 'roster']);
-    Route::post('shifts', [ShiftApiController::class, 'store']);
-    Route::get('shifts/assignments', [ShiftApiController::class, 'assignments']);
-    Route::post('shifts/assign', [ShiftApiController::class, 'assignShift']);
-    Route::delete('shifts/assignments/{assignment}', [ShiftApiController::class, 'deleteAssignment']);
-    Route::get('shifts/{shift}', [ShiftApiController::class, 'show']);
-    Route::put('shifts/{shift}', [ShiftApiController::class, 'update']);
-    Route::delete('shifts/{shift}', [ShiftApiController::class, 'destroy']);
+    Route::get('shifts', [ShiftApiController::class, 'index'])->middleware('permission:attendance.read');
+    Route::get('shifts/roster', [ShiftApiController::class, 'roster'])->middleware('permission:attendance.read');
+    Route::post('shifts', [ShiftApiController::class, 'store'])->middleware('permission:attendance.edit');
+    Route::get('shifts/assignments', [ShiftApiController::class, 'assignments'])->middleware('permission:attendance.read');
+    Route::post('shifts/assign', [ShiftApiController::class, 'assignShift'])->middleware('permission:attendance.edit');
+    Route::delete('shifts/assignments/{assignment}', [ShiftApiController::class, 'deleteAssignment'])->middleware('permission:attendance.delete');
+    Route::get('shifts/{shift}', [ShiftApiController::class, 'show'])->middleware('permission:attendance.read');
+    Route::put('shifts/{shift}', [ShiftApiController::class, 'update'])->middleware('permission:attendance.edit');
+    Route::delete('shifts/{shift}', [ShiftApiController::class, 'destroy'])->middleware('permission:attendance.delete');
 
     // Separate Overtime Claims (excluded from regular monthly payslip)
-    Route::get('overtime-claims', [OvertimeClaimApiController::class, 'index']);
-    Route::post('overtime-claims/{id}/status', [OvertimeClaimApiController::class, 'updateStatus']);
-    Route::post('overtime-claims/{id}/payment-status', [OvertimeClaimApiController::class, 'updatePaymentStatus']);
+    Route::get('overtime-claims', [OvertimeClaimApiController::class, 'index'])->middleware('permission:payroll.read');
+    Route::post('overtime-claims/{id}/status', [OvertimeClaimApiController::class, 'updateStatus'])->middleware('permission:payroll.edit');
+    Route::post('overtime-claims/{id}/payment-status', [OvertimeClaimApiController::class, 'updatePaymentStatus'])->middleware('permission:payroll.edit');
 
     // Multiple Punch-In / Punch-Out (HR review & corrections)
-    Route::get('multi-punch/summary', [MultiplePunchApiController::class, 'adminSummary']);
-    Route::post('multi-punch', [MultiplePunchApiController::class, 'store']);
-    Route::put('multi-punch/{punch}', [MultiplePunchApiController::class, 'update']);
-    Route::delete('multi-punch/{punch}', [MultiplePunchApiController::class, 'destroy']);
+    Route::get('multi-punch/summary', [MultiplePunchApiController::class, 'adminSummary'])->middleware('permission:attendance.read');
+    Route::post('multi-punch', [MultiplePunchApiController::class, 'store'])->middleware('permission:attendance.edit');
+    Route::put('multi-punch/{punch}', [MultiplePunchApiController::class, 'update'])->middleware('permission:attendance.edit');
+    Route::delete('multi-punch/{punch}', [MultiplePunchApiController::class, 'destroy'])->middleware('permission:attendance.delete');
 
     // Payroll Attendance / LOP / Overtime Integration Preview
-    Route::get('payroll-integration/preview', [PayrollIntegrationApiController::class, 'preview']);
+    Route::get('payroll-integration/preview', [PayrollIntegrationApiController::class, 'preview'])->middleware('permission:payroll.read');
 
-    // HR Analytics Reports (Shift-wise, LOP & OT, Missing Punches + CSV export)
-    Route::get('hr-reports/shift-wise', [HrAnalyticsReportApiController::class, 'shiftWiseAttendance']);
-    Route::get('hr-reports/lop-overtime', [HrAnalyticsReportApiController::class, 'lopAndOvertime']);
-    Route::get('hr-reports/missing-punches', [HrAnalyticsReportApiController::class, 'missingPunches']);
+    // HR Analytics Reports (Shift-wise, LOP & OT, Missing Punches, Roster Summary + CSV export)
+    Route::get('hr-reports/shift-wise', [HrAnalyticsReportApiController::class, 'shiftWiseAttendance'])->middleware('permission:reports.read');
+    Route::get('hr-reports/lop-overtime', [HrAnalyticsReportApiController::class, 'lopAndOvertime'])->middleware('permission:reports.read');
+    Route::get('hr-reports/missing-punches', [HrAnalyticsReportApiController::class, 'missingPunches'])->middleware('permission:reports.read');
+    Route::get('hr-reports/roster-summary', [HrAnalyticsReportApiController::class, 'rosterSummary'])->middleware('permission:reports.read');
     Route::apiResource('parties', PartyApiController::class);
     Route::apiResource('documents', DocumentApiController::class);
     Route::apiResource('folders', FolderApiController::class);
