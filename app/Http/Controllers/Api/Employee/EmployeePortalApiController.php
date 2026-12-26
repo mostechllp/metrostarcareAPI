@@ -2790,7 +2790,8 @@ class EmployeePortalApiController extends ApiController
 
                 // Prior-notice validation if helper exists
                 if (method_exists($this, 'validatePriorNotice')) {
-                    $noticeError = $this->validatePriorNotice($employee, (int) $seg['leave_type_id'], $seg['start_date'], $tz);
+                    $leaveTypeModel = LeaveType::find((int) $seg['leave_type_id']);
+                    $noticeError = $this->validatePriorNotice($employee, $leaveTypeModel, $seg['start_date'], $tz);
                     if ($noticeError) {
                         \Illuminate\Support\Facades\DB::rollBack();
                         return $this->error('Segment #' . ($idx + 1) . ': ' . $noticeError, 422);
