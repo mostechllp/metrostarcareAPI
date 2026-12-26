@@ -453,7 +453,7 @@ class AttendanceApiController extends ApiController
     public function upload(Request $request): JsonResponse
     {
         $request->validate([
-            'file' => 'required|file|mimes:dat,csv,txt|max:2048',
+            'file' => 'required|file|mimes:dat,csv,txt,xlsx,xls|max:5120',
             // 'company_id' => 'required|exists:companies,id'
         ]);
 
@@ -483,19 +483,20 @@ class AttendanceApiController extends ApiController
                 'progress' => 0
             ]);
 
-            $extension = $file->getClientOriginalExtension();
+            $extension = strtolower($file->getClientOriginalExtension());
 
-            if (in_array($extension, ['xlsx', 'csv'])) {
+            if (in_array($extension, ['xlsx', 'xls', 'csv'])) {
                 // Direct import for Excel/CSV
                 Excel::import(new \App\Imports\AttendanceImport($upload->id), $path, 'private');
                 $upload->update(['status' => 'completed', 'progress' => 100]);
 
-                return $this->success($upload, 'Attendance imported successfully');
+                return $this->success($upload->fresh(), 'Attendance imported successfully');
             }
-            // Dispatch background job for .dat/.txt
-            ProcessAttendanceJob::dispatch($upload->id);
 
-            return $this->success($upload, 'Attendance file uploaded and processing started');
+            // Process .dat/.txt synchronously so it works immediately even without a running queue worker (e.g., Hostinger)
+            ProcessAttendanceJob::dispatchSync($upload->id);
+
+            return $this->success($upload->fresh(), 'Attendance file uploaded and processed successfully');
         } catch (\Exception $e) {
             Log::error('Upload Error: ' . $e->getMessage());
             return $this->error('Upload failed: ' . $e->getMessage(), 500);
