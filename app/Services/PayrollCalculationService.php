@@ -6,6 +6,7 @@ use App\Models\AttendanceLog;
 use App\Models\Employee;
 use App\Models\EmployeeSalaryComponent;
 use App\Models\Holiday;
+use App\Models\LeaveEncashment;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use Carbon\Carbon;
@@ -164,8 +165,19 @@ class PayrollCalculationService
         $lopDeduction = round($totalLopDays * $perDayRate, 2);
         $overtimeHours = round($totalOvertimeMinutes / 60, 2);
         $overtimeAmount = round($overtimeHours * $hourlyRate, 2);
+
+        // Include Approved & Unpaid Leave Encashment scheduled for this payout month
+        $payoutMonth = sprintf('%04d-%02d', $year, $month);
+        $encashments = LeaveEncashment::where('employee_id', $employee->id)
+            ->where('status', 'approved')
+            ->where('payment_status', 'unpaid')
+            ->where('payout_month', $payoutMonth)
+            ->get();
+        $leaveEncashmentDays = round((float) $encashments->sum('days'), 2);
+        $leaveEncashmentAmount = round((float) $encashments->sum('amount'), 2);
+
         // Overtime is excluded from the regular monthly payslip and paid separately next month
-        $netPay = round(max(0, $grossSalary - $lopDeduction), 2);
+        $netPay = round(max(0, $grossSalary + $leaveEncashmentAmount - $lopDeduction), 2);
 
         return [
             'employee_id' => $employee->id,
@@ -193,6 +205,8 @@ class PayrollCalculationService
             'hourly_rate' => round($hourlyRate, 2),
             'overtime_amount' => $overtimeAmount,
             'ot_included_in_payroll' => false,
+            'leave_encashment_days' => $leaveEncashmentDays,
+            'leave_encashment_amount' => $leaveEncashmentAmount,
             'lop_deduction' => $lopDeduction,
             'net_pay' => $netPay,
             'salary_components' => $components->map(fn($c) => [

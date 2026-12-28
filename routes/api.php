@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\Auth\LoginController;
 use App\Http\Controllers\Api\Auth\ForgotPasswordApiController;
 use App\Http\Controllers\Api\Admin\OffboardingApiController;
 use App\Http\Controllers\Api\OvertimeClaimApiController;
+use App\Http\Controllers\Api\LeaveEncashmentApiController;
 use App\Http\Controllers\Api\Admin\OffboardingChecklistApiController;
 use App\Http\Controllers\Api\Admin\EmployeeApiController;
 use App\Http\Controllers\Api\Admin\OrganizationApiController;
@@ -269,6 +270,11 @@ Route::group(['middleware' => 'auth:api', 'prefix' => 'admin'], function () {
     Route::get('overtime-claims', [OvertimeClaimApiController::class, 'index'])->middleware('permission:payroll.read');
     Route::post('overtime-claims/{id}/status', [OvertimeClaimApiController::class, 'updateStatus'])->middleware('permission:payroll.edit');
     Route::post('overtime-claims/{id}/payment-status', [OvertimeClaimApiController::class, 'updatePaymentStatus'])->middleware('permission:payroll.edit');
+
+    // Leave Encashment (Admin / HR)
+    Route::get('leave-encashments', [LeaveEncashmentApiController::class, 'index'])->middleware('permission:leaves.read');
+    Route::post('leave-encashments/{id}/status', [LeaveEncashmentApiController::class, 'updateStatus'])->middleware('permission:leaves.edit');
+    Route::post('leave-encashments/{id}/payment-status', [LeaveEncashmentApiController::class, 'updatePaymentStatus'])->middleware('permission:payroll.edit');
 
     // Multiple Punch-In / Punch-Out (HR review & corrections)
     Route::get('multi-punch/summary', [MultiplePunchApiController::class, 'adminSummary'])->middleware('permission:attendance.read');
@@ -1769,6 +1775,11 @@ Route::group(['middleware' => 'auth:api', 'prefix' => 'employee'], function () {
     Route::get('overtime-claims', [OvertimeClaimApiController::class, 'myClaims']);
     Route::post('overtime-claims', [OvertimeClaimApiController::class, 'storeClaim']);
     Route::delete('overtime-claims/{id}', [OvertimeClaimApiController::class, 'deleteClaim']);
+
+    // Leave Encashment (Employee side)
+    Route::get('leave-encashments', [LeaveEncashmentApiController::class, 'myEncashments']);
+    Route::post('leave-encashments', [LeaveEncashmentApiController::class, 'storeEncashment']);
+    Route::delete('leave-encashments/{id}', [LeaveEncashmentApiController::class, 'deleteEncashment']);
 
     //Assets
     Route::get('assets/{id}', [AssetApiController::class, 'employeeAssets']);

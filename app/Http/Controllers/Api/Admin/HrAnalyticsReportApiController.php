@@ -124,14 +124,16 @@ class HrAnalyticsReportApiController extends ApiController
                 'Employee ID', 'Code', 'Employee Name', 'Category', 'Working Days',
                 'Present Days', 'Paid Leave Days', 'LOP Days', 'Missing Punch Days',
                 'Worked Hrs', 'Late (min)', 'Overtime Hrs', 'Gross Salary',
-                'LOP Deduction', 'Overtime Amount', 'Net Pay',
+                'Leave Encashment Days', 'Leave Encashment Amount',
+                'LOP Deduction', 'Overtime Amount (Separate)', 'Net Pay',
             ];
             $csvRows = array_map(fn($r) => [
                 $r['employee_id'], $r['employee_code'], $r['employee_name'], $r['employee_category'],
                 $r['working_days'], $r['present_days'], $r['paid_leave_days'], $r['lop_days'],
                 $r['missing_punch_days'], $r['total_worked_hours'], $r['total_late_minutes'],
-                $r['overtime_hours'], $r['gross_salary'], $r['lop_deduction'],
-                $r['overtime_amount'], $r['net_pay'],
+                $r['overtime_hours'], $r['gross_salary'],
+                $r['leave_encashment_days'] ?? 0, $r['leave_encashment_amount'] ?? 0,
+                $r['lop_deduction'], $r['overtime_amount'], $r['net_pay'],
             ], $records);
 
             return $this->streamCsv("lop-overtime-{$year}-{$month}.csv", $headers, $csvRows);
