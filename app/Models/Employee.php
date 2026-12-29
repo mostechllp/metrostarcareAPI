@@ -110,6 +110,7 @@ class Employee extends Model
         'payment_cycle',
         'hourly_rate',
         'moh_license_number',
+        'moh_license_expiry_date',
         'reporting_manager_id'
     ];
 
