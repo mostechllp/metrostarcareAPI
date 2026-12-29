@@ -199,7 +199,7 @@ class PayrollCalculationService
             'total_late_minutes' => $totalLateMinutes,
             'total_shortage_hours' => round($totalShortageMinutes / 60, 2),
             'overtime_hours' => $overtimeHours,
-            'currency' => $employee->currency ?? 'INR',
+            'currency' => $employee->currency ?? 'AED',
             'gross_salary' => round($grossSalary, 2),
             'per_day_rate' => round($perDayRate, 2),
             'hourly_rate' => round($hourlyRate, 2),

@@ -2385,7 +2385,7 @@ class PayrollController extends Controller
                 'overtime' => (float) ($p->overtime ?? 0),
                 'total_deductions' => (float) ($p->deductions ?? 0),
                 'net_pay' => (float) ($p->net_pay ?? 0),
-                'currency' => $p->currency ?? 'INR',
+                'currency' => $p->currency ?? 'AED',
                 'status' => $p->status ?? 'draft',
                 'payment_date' => $extra['payment_date'] ?? $p->updated_at?->toDateString(),
             ];
