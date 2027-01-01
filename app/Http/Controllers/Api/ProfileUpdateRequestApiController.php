@@ -40,6 +40,14 @@ class ProfileUpdateRequestApiController extends ApiController
             return $this->error('Employee profile not found.', 404);
         }
 
+        // Prevent duplicate pending requests
+        $hasPending = ProfileUpdateRequest::where('employee_id', $employee->id)
+            ->where('status', 'pending')
+            ->exists();
+        if ($hasPending) {
+            return $this->error('You already have a pending profile update request. Please wait for Manager / Super Admin approval.', 422);
+        }
+
         $validated = $request->validate([
             'personal_number' => 'nullable|string|max:50',
             'personal_email' => 'nullable|email|max:255',
@@ -50,8 +58,13 @@ class ProfileUpdateRequestApiController extends ApiController
         $changes = [];
         $current = [];
         foreach (self::ALLOWED_FIELDS as $field) {
-            if (array_key_exists($field, $validated) && $validated[$field] !== null && $validated[$field] !== '' && $validated[$field] !== $employee->$field) {
-                $changes[$field] = $validated[$field];
+            if (!array_key_exists($field, $validated)) {
+                continue;
+            }
+            $newVal = trim((string) ($validated[$field] ?? ''));
+            $oldVal = trim((string) ($employee->$field ?? ''));
+            if ($newVal !== '' && $newVal !== $oldVal) {
+                $changes[$field] = $newVal;
                 $current[$field] = $employee->$field;
             }
         }
