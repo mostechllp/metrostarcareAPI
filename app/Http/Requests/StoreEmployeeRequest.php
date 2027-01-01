@@ -148,7 +148,7 @@ class StoreEmployeeRequest extends FormRequest
             'pan_photo'             => 'nullable|string|starts_with:temp/',
 
             // Details
-            'visa_type' => 'nullable|in:company_visa,family_visa,other_visa',
+            'visa_type' => 'nullable|in:company_visa,family_visa,other_visa,visit_visa,employment_visa,cancelled_visa,spouse_visa',
             'is_skilled' => 'nullable|boolean',
             'additional_documents' => 'nullable|array',
             'additional_documents.*.document_name' => 'required|string|max:255',
@@ -166,6 +166,7 @@ class StoreEmployeeRequest extends FormRequest
             'pan_number' => 'nullable|string|max:255',
             'moh_license_number' => 'nullable|string|max:255',
             'moh_license_expiry_date' => 'nullable|date',
+            'trade_license_name' => 'nullable|string|max:255',
             'dependents' => 'nullable|string|max:255',
             'experience_level' => 'nullable|string|max:255',
             'key_skills' => 'nullable|string',

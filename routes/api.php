@@ -6,6 +6,9 @@ use App\Http\Controllers\Api\Auth\ForgotPasswordApiController;
 use App\Http\Controllers\Api\Admin\OffboardingApiController;
 use App\Http\Controllers\Api\OvertimeClaimApiController;
 use App\Http\Controllers\Api\LeaveEncashmentApiController;
+use App\Http\Controllers\Api\CompanySurveyApiController;
+use App\Http\Controllers\Api\ProfileUpdateRequestApiController;
+use App\Http\Controllers\Api\Admin\CompanyDocumentApiController;
 use App\Http\Controllers\Api\Admin\OffboardingChecklistApiController;
 use App\Http\Controllers\Api\Admin\EmployeeApiController;
 use App\Http\Controllers\Api\Admin\OrganizationApiController;
@@ -276,6 +279,22 @@ Route::group(['middleware' => 'auth:api', 'prefix' => 'admin'], function () {
     Route::post('leave-encashments/{id}/status', [LeaveEncashmentApiController::class, 'updateStatus'])->middleware('permission:leaves.edit');
     Route::post('leave-encashments/{id}/payment-status', [LeaveEncashmentApiController::class, 'updatePaymentStatus'])->middleware('permission:payroll.edit');
 
+    // Company / Organization Documents Vault (Trade License, Wakala, Ejari, Establishment Card, Mulkiya)
+    Route::get('company-documents', [CompanyDocumentApiController::class, 'index'])->middleware('permission:settings.read');
+    Route::post('company-documents', [CompanyDocumentApiController::class, 'store'])->middleware('permission:settings.edit');
+    Route::post('company-documents/{companyDocument}', [CompanyDocumentApiController::class, 'update'])->middleware('permission:settings.edit');
+    Route::delete('company-documents/{companyDocument}', [CompanyDocumentApiController::class, 'destroy'])->middleware('permission:settings.delete');
+
+    // Quarterly Company Surveys (Admin)
+    Route::get('company-surveys', [CompanySurveyApiController::class, 'adminIndex'])->middleware('permission:employees.read');
+    Route::post('company-surveys', [CompanySurveyApiController::class, 'store'])->middleware('permission:employees.edit');
+    Route::post('company-surveys/{survey}/toggle-status', [CompanySurveyApiController::class, 'toggleStatus'])->middleware('permission:employees.edit');
+    Route::get('company-surveys/{survey}/responses', [CompanySurveyApiController::class, 'responses'])->middleware('permission:employees.read');
+
+    // Profile Update Requests (Admin / Manager / Super Admin approval)
+    Route::get('profile-update-requests', [ProfileUpdateRequestApiController::class, 'adminIndex'])->middleware('permission:employees.read');
+    Route::post('profile-update-requests/{profileUpdateRequest}/review', [ProfileUpdateRequestApiController::class, 'review'])->middleware('permission:employees.edit');
+
     // Multiple Punch-In / Punch-Out (HR review & corrections)
     Route::get('multi-punch/summary', [MultiplePunchApiController::class, 'adminSummary'])->middleware('permission:attendance.read');
     Route::post('multi-punch', [MultiplePunchApiController::class, 'store'])->middleware('permission:attendance.edit');
@@ -342,6 +361,7 @@ Route::group(['middleware' => 'auth:api', 'prefix' => 'admin'], function () {
     // Leave Management (Admin side)
     Route::get('leaves', [LeaveApiController::class, 'index'])->middleware('permission:leaves.read');
     Route::get('leaves/{leaveRequest}', [LeaveApiController::class, 'show'])->middleware('permission:leaves.read');
+    Route::post('leaves/{leaveRequest}/recommend', [LeaveApiController::class, 'recommend'])->middleware('permission:leaves.read');
     Route::post('leaves/{leaveRequest}/status', [LeaveApiController::class, 'updateStatus'])->middleware('permission:leaves.edit');
 
     // WFH Requests (Admin side)
@@ -2001,6 +2021,14 @@ Route::group(['middleware' => 'auth:api', 'prefix' => 'employee'], function () {
     // Profile Settings
     Route::post('change-password', [ProfileApiController::class, 'changePassword']);
     Route::post('update-profile', [ProfileApiController::class, 'updateProfile']);
+
+    // Quarterly Company Surveys (Employee)
+    Route::get('company-surveys', [CompanySurveyApiController::class, 'employeeIndex']);
+    Route::post('company-surveys/{survey}/submit', [CompanySurveyApiController::class, 'submit']);
+
+    // Profile Update Requests (Employee — Phone, Email, Address only)
+    Route::get('profile-update-requests', [ProfileUpdateRequestApiController::class, 'employeeIndex']);
+    Route::post('profile-update-requests', [ProfileUpdateRequestApiController::class, 'store']);
 });
 
 

@@ -111,6 +111,7 @@ class Employee extends Model
         'hourly_rate',
         'moh_license_number',
         'moh_license_expiry_date',
+        'trade_license_name',
         'reporting_manager_id'
     ];
 
@@ -121,6 +122,41 @@ class Employee extends Model
         'hourly_rate' => 'decimal:2',
         'default_daily_hours' => 'decimal:2',
     ];
+
+    /**
+     * Auto-format names to Title Case (e.g. "rojin roy" -> "Rojin Roy") on save & display.
+     */
+    protected static function formatTitleCase(?string $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+        $trimmed = trim($value);
+        if ($trimmed === '') {
+            return '';
+        }
+        return ucwords(strtolower($trimmed));
+    }
+
+    public function setFirstNameAttribute($value): void
+    {
+        $this->attributes['first_name'] = self::formatTitleCase($value);
+    }
+
+    public function setLastNameAttribute($value): void
+    {
+        $this->attributes['last_name'] = self::formatTitleCase($value);
+    }
+
+    public function getFirstNameAttribute($value)
+    {
+        return self::formatTitleCase($value);
+    }
+
+    public function getLastNameAttribute($value)
+    {
+        return self::formatTitleCase($value);
+    }
 
     /**
      * Scope employees by category ('doctor' or 'non_doctor').

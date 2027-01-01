@@ -20,6 +20,13 @@ class LeaveRequest extends Model
         'split_group_id',
         'document',
         'status',
+        'approval_stage',
+        'team_lead_id',
+        'team_lead_remark',
+        'team_lead_action_at',
+        'manager_id',
+        'manager_remark',
+        'manager_action_at',
         'approved_by',
         'admin_remark',
         'session1',
@@ -27,9 +34,11 @@ class LeaveRequest extends Model
     ];
 
     protected $casts = [
-        'start_date' => 'date:Y-m-d',
-        'end_date'   => 'date:Y-m-d',
-        'is_lop'     => 'boolean',
+        'start_date'          => 'date:Y-m-d',
+        'end_date'            => 'date:Y-m-d',
+        'is_lop'              => 'boolean',
+        'team_lead_action_at' => 'datetime',
+        'manager_action_at'   => 'datetime',
     ];
 
     public function employee()
@@ -45,6 +54,16 @@ class LeaveRequest extends Model
     public function approver()
     {
         return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    public function teamLead()
+    {
+        return $this->belongsTo(User::class, 'team_lead_id');
+    }
+
+    public function manager()
+    {
+        return $this->belongsTo(User::class, 'manager_id');
     }
 
     public function attributesToArray()
