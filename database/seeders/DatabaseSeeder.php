@@ -46,6 +46,7 @@ class DatabaseSeeder extends Seeder
             LeaveAllocationsSeeder::class,
             LeaveRequestsSeeder::class,
             ModulesSeeder::class,
+            HospitalPermissionModulesSeeder::class,
             OffboardingsSeeder::class,
             OffboardingAccessRemovalsSeeder::class,
             OffboardingHandoversSeeder::class,
